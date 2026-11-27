@@ -159,13 +159,21 @@ function App() {
     const formData = new FormData();
     formData.append("file", file);
 
+    const apiBase = getApiBase();
     try {
-      const res = await fetch(`${API_BASE}/upload`, {
+      const res = await fetch(`${apiBase}/upload`, {
         method: "POST",
         body: formData,
       });
 
-      const data = await res.json();
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        const textErr = await res.text().catch(() => "");
+        data = { detail: textErr || `Server returned HTTP ${res.status}` };
+      }
+
       if (res.ok) {
         if (data.skipped) {
           showToast(`Document already indexed (${data.filename})`, "info");
@@ -181,7 +189,11 @@ function App() {
       }
     } catch (e) {
       console.error("Upload error:", e);
-      showToast("Network error uploading document.", "error");
+      const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+      const errorMsg = isOffline
+        ? "Network offline. Please check your internet connection."
+        : "Cannot reach backend server. Please verify the backend is running on port 8000.";
+      showToast(errorMsg, "error");
     } finally {
       setIsUploading(false);
     }
@@ -193,10 +205,18 @@ function App() {
       return;
     }
 
+    const apiBase = getApiBase();
     try {
-      const res = await fetch(`${API_BASE}/documents/${documentId}`, {
+      const res = await fetch(`${apiBase}/documents/${documentId}`, {
         method: "DELETE",
       });
+
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
 
       if (res.ok) {
         showToast(`Document "${filename}" deleted.`, "info");
@@ -205,12 +225,11 @@ function App() {
         await fetchDocuments();
         await fetchStatus();
       } else {
-        const err = await res.json();
-        showToast(err.detail || "Failed to delete document.", "error");
+        showToast(data.detail || "Failed to delete document.", "error");
       }
     } catch (e) {
       console.error("Delete error:", e);
-      showToast("Failed to delete document.", "error");
+      showToast("Cannot connect to backend to delete document.", "error");
     }
   }
 
@@ -282,8 +301,9 @@ function App() {
   // Synthesis Handler
   async function handleRunSynthesis(topic, docIds) {
     setIsSynthesizing(true);
+    const apiBase = getApiBase();
     try {
-      const res = await fetch(`${API_BASE}/synthesize`, {
+      const res = await fetch(`${apiBase}/synthesize`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -292,7 +312,14 @@ function App() {
         }),
       });
 
-      const data = await res.json();
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        const textErr = await res.text().catch(() => "");
+        data = { detail: textErr || `Server returned HTTP ${res.status}` };
+      }
+
       if (res.ok) {
         setSynthesisResult(data);
       } else {
@@ -300,7 +327,7 @@ function App() {
       }
     } catch (e) {
       console.error("Synthesis error:", e);
-      showToast("Network error generating synthesis.", "error");
+      showToast("Cannot connect to backend to generate synthesis.", "error");
     } finally {
       setIsSynthesizing(false);
     }

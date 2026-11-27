@@ -20,3 +20,5 @@ chroma_db/
 # Uploaded files (keep user documents out of git)
 backend/uploads/
 uploads/
+data/fastembed_cache/
+*.onnx

@@ -279,7 +279,7 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
     Ingest an academic document using SHA-256 content hashing.
     Duplicate files are idempotently recognized and skipped.
     """
-    original_filename = file.filename or "document.pdf"
+    original_filename = Path(file.filename or "document.pdf").name
     file_ext = Path(original_filename).suffix.lower()
 
     if file_ext not in ALLOWED_EXTENSIONS:
@@ -376,16 +376,18 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
         raise
     except Exception as e:
         print(f"UPLOAD ERROR: {e}")
+        import traceback
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Failed to process document: {str(e)}")
 
 
 @router.post("/documents/{document_id}/index")
 async def index_document(document_id: str):
     """Index an uploaded document into Pinecone once API keys are active."""
-    if not is_gemini_configured() or not is_pinecone_configured():
+    if not is_llm_configured() or not is_pinecone_configured():
         missing = []
-        if not is_gemini_configured():
-            missing.append("GROQ_API_KEY")
+        if not is_llm_configured():
+            missing.append("GROQ_API_KEY or GOOGLE_API_KEY")
         if not is_pinecone_configured():
             missing.append("PINECONE_API_KEY")
         raise HTTPException(
@@ -414,10 +416,10 @@ async def index_document(document_id: str):
 @router.post("/documents/index-all")
 async def index_all_documents():
     """Index all unindexed documents in the library."""
-    if not is_gemini_configured() or not is_pinecone_configured():
+    if not is_llm_configured() or not is_pinecone_configured():
         missing = []
-        if not is_gemini_configured():
-            missing.append("GROQ_API_KEY")
+        if not is_llm_configured():
+            missing.append("GROQ_API_KEY or GOOGLE_API_KEY")
         if not is_pinecone_configured():
             missing.append("PINECONE_API_KEY")
         raise HTTPException(

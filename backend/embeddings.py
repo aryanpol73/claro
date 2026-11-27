@@ -1,10 +1,14 @@
 import os
+from pathlib import Path
 from typing import List
 from dotenv import load_dotenv
 
-from backend.config import EMBEDDING_MODEL, get_google_api_key
+from backend.config import DATA_DIR, EMBEDDING_MODEL, get_google_api_key
 
 load_dotenv()
+
+# Prevent HuggingFace Hub symlink errors and warnings on Windows
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 _fastembed_instance = None
 
@@ -16,12 +20,14 @@ class FastEmbeddingsWrapper:
         from fastembed import TextEmbedding
 
         self.model_name = model_name
-        self.model = TextEmbedding(model_name=model_name)
+        cache_path = str(DATA_DIR / "fastembed_cache")
+        os.makedirs(cache_path, exist_ok=True)
+        self.model = TextEmbedding(model_name=model_name, cache_dir=cache_path)
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         if not texts:
             return []
-        return [list(map(float, vec)) for vec in self.model.embed(texts)]
+        return [list(map(float, vec)) for vec in self.model.embed(texts, batch_size=32)]
 
     def embed_query(self, text: str) -> List[float]:
         results = list(self.model.query_embed(text))

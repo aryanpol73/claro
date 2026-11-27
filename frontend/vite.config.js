@@ -6,16 +6,54 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    host: true,
     proxy: {
-      '/health': 'http://127.0.0.1:8000',
-      '/status': 'http://127.0.0.1:8000',
-      '/documents': 'http://127.0.0.1:8000',
-      '/files': 'http://127.0.0.1:8000',
-      '/upload': 'http://127.0.0.1:8000',
-      '/ask': 'http://127.0.0.1:8000',
-      '/synthesize': 'http://127.0.0.1:8000',
-      '/compare': 'http://127.0.0.1:8000',
-      '/config': 'http://127.0.0.1:8000',
+      '/health': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/status': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/documents': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 300000,
+        proxyTimeout: 300000,
+      },
+      '/files': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      '/upload': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 300000,
+        proxyTimeout: 300000,
+      },
+      '/ask': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 120000,
+        proxyTimeout: 120000,
+      },
+      '/synthesize': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 180000,
+        proxyTimeout: 180000,
+      },
+      '/compare': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+        timeout: 180000,
+        proxyTimeout: 180000,
+      },
+      '/config': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
     },
   },
 })

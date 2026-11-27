@@ -1,7 +1,9 @@
 import os
 import sys
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 # Ensure UTF-8 output encoding on Windows console
 if sys.platform == "win32":
@@ -11,13 +13,28 @@ if sys.platform == "win32":
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 os.environ["PYTHONIOENCODING"] = "utf-8"
 os.environ["PYTHONUTF8"] = "1"
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 from backend.api import router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Pre-warm embedding model in background thread to avoid cold-start delays on upload
+    try:
+        from backend.embeddings import get_embeddings
+        await run_in_threadpool(get_embeddings)
+        print("[*] Claro: Embedding model ready and warmed up.")
+    except Exception as e:
+        print(f"[*] Claro: Embedding warmup note: {e}")
+    yield
+
 
 app = FastAPI(
     title="Claro API",
     description="AI-Powered Academic Research Assistant & Cite-or-Refuse RAG Platform",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Allowed origins for frontend local dev and preview environments
