@@ -187,9 +187,18 @@ def test_api_upload_unconfigured_keys_resilient():
     doc.close()
 
     client = TestClient(app)
+    origin = "https://claro-academic-rag-system.vercel.app"
+    preflight = client.options("/upload", headers={
+        "Origin": origin,
+        "Access-Control-Request-Method": "POST",
+    })
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == origin
+
     files = {"file": ("resilient_test.pdf", pdf_bytes, "application/pdf")}
-    res = client.post("/upload", files=files)
+    res = client.post("/upload", files=files, headers={"Origin": origin})
     assert res.status_code == 200
+    assert res.headers["access-control-allow-origin"] == origin
     data = res.json()
     assert data["filename"] == "resilient_test.pdf"
     assert data["document"]["total_pages"] == 1
