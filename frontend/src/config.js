@@ -4,20 +4,23 @@
  * or production deployments.
  */
 
-/**
- * Centralized API configuration for Claro.
- * Dynamically resolves API base address for localhost, local network (mobile devices),
- * Vite dev proxy, or production deployments.
- */
+const PRODUCTION_FRONTEND = "https://claro-academic-rag-system.vercel.app";
+const PRODUCTION_API = "https://claro-za2m.onrender.com";
 
 export function getApiBase() {
   if (typeof window === "undefined") {
     return "http://127.0.0.1:8000";
   }
 
-  // Allow explicit override via environment variable if provided
-  if (import.meta.env?.VITE_API_BASE) {
-    return import.meta.env.VITE_API_BASE.replace(/\/+$/, "");
+  // Allow an explicit override for other deployments and local development.
+  const apiOverride = import.meta.env?.VITE_API_BASE?.trim();
+  if (apiOverride) {
+    return apiOverride.replace(/\/+$/, "");
+  }
+
+  // Vite's development proxy is unavailable on the static Vercel deployment.
+  if (window.location.origin === PRODUCTION_FRONTEND) {
+    return PRODUCTION_API;
   }
 
   // Same origin when served through backend directly

@@ -166,16 +166,12 @@ function App() {
         body: formData,
       });
 
-      let data = {};
-      try {
-        data = await res.json();
-      } catch {
-        const textErr = await res.text().catch(() => "");
-        data = { detail: textErr || `Server returned HTTP ${res.status}` };
-      }
+      const data = await res.json().catch(() => null);
 
-      if (res.ok) {
-        if (data.skipped) {
+      if (res.ok && data?.document_id) {
+        if (data.status === "failed") {
+          showToast(data.message || "Could not extract readable text from the document.", "error");
+        } else if (data.skipped) {
           showToast(`Document already indexed (${data.filename})`, "info");
         } else if (data.needs_indexing) {
           showToast(`"${data.filename}" saved (${data.document?.total_pages || 0} pages). Configure API keys in Setup to index.`, "info");
@@ -185,14 +181,18 @@ function App() {
         await fetchDocuments();
         await fetchStatus();
       } else {
-        showToast(data.detail || "Upload failed. Please check backend logs.", "error");
+        const detail = typeof data?.detail === "string" ? data.detail : null;
+        const fallback = res.ok
+          ? "The server returned an unexpected upload response."
+          : `Upload failed (HTTP ${res.status}).`;
+        showToast(detail || fallback, "error");
       }
     } catch (e) {
       console.error("Upload error:", e);
       const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
       const errorMsg = isOffline
         ? "Network offline. Please check your internet connection."
-        : "Cannot reach backend server. Please verify the backend is running on port 8000.";
+        : "Could not reach the upload server. Please try again.";
       showToast(errorMsg, "error");
     } finally {
       setIsUploading(false);

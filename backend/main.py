@@ -37,8 +37,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Allowed origins for frontend local dev and preview environments
+# Allowed origins for the production frontend and local development.
 allowed_origins = [
+    "https://claro-academic-rag-system.vercel.app",
     "http://localhost:5173",
     "http://localhost:5174",
     "http://localhost:5175",
