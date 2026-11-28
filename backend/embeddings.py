@@ -1,5 +1,6 @@
 import os
-from pathlib import Path
+from contextlib import nullcontext
+from threading import Lock
 from typing import List
 from dotenv import load_dotenv
 
@@ -11,26 +12,55 @@ load_dotenv()
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 _fastembed_instance = None
+_model_init_lock = Lock()
+DEFAULT_LOCAL_MODEL = "BAAI/bge-base-en-v1.5"
+RENDER_LOCAL_MODEL = "Xenova/bge-base-en-v1.5-int8"
 
 
 class FastEmbeddingsWrapper:
     """Lightweight, local ONNX embeddings matching Pinecone 768-dimension schema."""
 
-    def __init__(self, model_name: str = "BAAI/bge-base-en-v1.5"):
+    def __init__(self, model_name: str = DEFAULT_LOCAL_MODEL):
         from fastembed import TextEmbedding
 
         self.model_name = model_name
         cache_path = str(DATA_DIR / "fastembed_cache")
         os.makedirs(cache_path, exist_ok=True)
-        self.model = TextEmbedding(model_name=model_name, cache_dir=cache_path)
+        self._batch_size = 32
+        self._inference_lock = nullcontext()
+        if os.getenv("RENDER") == "true" and model_name.lower() == DEFAULT_LOCAL_MODEL.lower():
+            from fastembed.common.model_description import ModelSource, PoolingType
+
+            # Use the same BGE model and pooling in a smaller int8 ONNX export.
+            # Serial inference bounds memory for simultaneous uploads and queries.
+            supported_models = TextEmbedding.list_supported_models()
+            if not any(model["model"] == RENDER_LOCAL_MODEL for model in supported_models):
+                TextEmbedding.add_custom_model(
+                    model=RENDER_LOCAL_MODEL,
+                    pooling=PoolingType.CLS,
+                    normalization=True,
+                    sources=ModelSource(hf="Xenova/bge-base-en-v1.5"),
+                    dim=768,
+                    model_file="onnx/model_quantized.onnx",
+                )
+            self._batch_size = 1
+            self._inference_lock = Lock()
+            self.model = TextEmbedding(
+                model_name=RENDER_LOCAL_MODEL, cache_dir=cache_path,
+                threads=1, enable_cpu_mem_arena=False,
+            )
+        else:
+            self.model = TextEmbedding(model_name=model_name, cache_dir=cache_path)
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         if not texts:
             return []
-        return [list(map(float, vec)) for vec in self.model.embed(texts, batch_size=32)]
+        with self._inference_lock:
+            return [list(map(float, vec)) for vec in self.model.embed(texts, batch_size=self._batch_size)]
 
     def embed_query(self, text: str) -> List[float]:
-        results = list(self.model.query_embed(text))
+        with self._inference_lock:
+            results = list(self.model.query_embed(text))
         if not results:
             return [0.0] * 768
         return [float(x) for x in results[0]]
@@ -56,6 +86,8 @@ def get_embeddings():
             print(f"Notice: Google embeddings fallback to FastEmbed: {e}")
 
     global _fastembed_instance
-    if _fastembed_instance is None:
-        _fastembed_instance = FastEmbeddingsWrapper(model_name=EMBEDDING_MODEL if "bge" in EMBEDDING_MODEL else "BAAI/bge-base-en-v1.5")
+    with _model_init_lock:
+        if _fastembed_instance is None:
+            model_name = EMBEDDING_MODEL if "bge" in EMBEDDING_MODEL.lower() else DEFAULT_LOCAL_MODEL
+            _fastembed_instance = FastEmbeddingsWrapper(model_name=model_name)
     return _fastembed_instance
