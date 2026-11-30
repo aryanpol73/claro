@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
 from backend.main import app
+from tests.sample_document import uploaded_notes
 from backend.rag import GroundedAnswer, REFUSE_MESSAGE
 
 
@@ -187,8 +188,6 @@ def test_end_to_end_executive_brief_summarization():
     Verify executive brief summarization endpoint for a single paper.
     """
     client = TestClient(app)
-    doc_id = "ddb5bb33dea17c3d30778fddd5c96320b2f08faeedc38b35ac5897f45e407c23"
-
     mock_summary_text = (
         "### 1. Research Objective & Problem\n"
         "To teach embedded systems and real-time operating system concepts.\n\n"
@@ -196,25 +195,28 @@ def test_end_to_end_executive_brief_summarization():
         "ARM Cortex architectural study and RTOS scheduling algorithms."
     )
 
-    fake_chunks = [
-        {"text": "Introduction to Embedded Systems", "page": 1, "document_id": doc_id}
-    ]
+    with uploaded_notes(client) as doc_id:
+        fake_chunks = [
+            {"text": "Introduction to Embedded Systems", "page": 1, "document_id": doc_id}
+        ]
 
-    with patch("backend.rag.is_gemini_configured", return_value=True), \
-         patch("backend.rag.hybrid_search", return_value=fake_chunks), \
-         patch("backend.rag._get_llm") as mock_llm_factory:
+        with (
+            patch("backend.rag.is_gemini_configured", return_value=True),
+            patch("backend.rag.hybrid_search", return_value=fake_chunks),
+            patch("backend.rag._get_llm") as mock_llm_factory,
+        ):
 
-        mock_llm = MagicMock()
-        mock_response = MagicMock()
-        mock_response.content = mock_summary_text
-        mock_llm.invoke.return_value = mock_response
-        mock_llm_factory.return_value = mock_llm
+            mock_llm = MagicMock()
+            mock_response = MagicMock()
+            mock_response.content = mock_summary_text
+            mock_llm.invoke.return_value = mock_response
+            mock_llm_factory.return_value = mock_llm
 
-        response = client.post(f"/documents/{doc_id}/summarize")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "success"
-        assert "Research Objective" in data["summary"]
+            response = client.post(f"/documents/{doc_id}/summarize")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "success"
+            assert "Research Objective" in data["summary"]
 
 
 def test_end_to_end_document_ingestion_pipeline():

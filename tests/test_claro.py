@@ -11,6 +11,7 @@ from backend.chunking import attach_document_id, split_documents
 from backend.document_metadata import add_metadata, generate_document_id
 from backend.document_store import delete_document, get_document, list_documents, save_document
 from backend.main import app
+from tests.sample_document import uploaded_notes
 from backend.pdf_ingestion import load_pdf
 
 
@@ -145,17 +146,19 @@ def test_api_ask_handles_unconfigured_api_key_gracefully():
 def test_api_list_and_get_documents():
     """Verify listing documents and retrieving specific document details."""
     client = TestClient(app)
-    response = client.get("/documents")
-    assert response.status_code == 200
-    data = response.json()
-    assert "documents" in data
-    assert any(d["original_filename"] == "notes.pdf" for d in data["documents"])
+    with uploaded_notes(client) as doc_id:
+        response = client.get("/documents")
+        assert response.status_code == 200
+        documents = response.json()["documents"]
+        assert any(
+            doc["document_id"] == doc_id and doc["original_filename"] == "notes.pdf"
+            for doc in documents
+        )
 
-    # Test file streaming endpoint
-    doc_id = "ddb5bb33dea17c3d30778fddd5c96320b2f08faeedc38b35ac5897f45e407c23"
-    res_file = client.get(f"/documents/{doc_id}/file")
-    assert res_file.status_code == 200
-    assert res_file.headers["content-type"] == "application/pdf"
+        res_file = client.get(f"/documents/{doc_id}/file")
+        assert res_file.status_code == 200
+        assert res_file.headers["content-type"] == "application/pdf"
+        assert res_file.content.startswith(b"%PDF-")
 
 
 def test_api_synthesize_handles_unconfigured_keys_gracefully():
