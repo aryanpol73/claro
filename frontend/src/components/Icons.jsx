@@ -5,8 +5,8 @@ export function IconLogo({ size = 24, className = "" }) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
       <defs>
         <linearGradient id="claroGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#818cf8" />
-          <stop offset="1" stopColor="#4f46e5" />
+          <stop stopColor="#b4c0ff" />
+          <stop offset="1" stopColor="#6f80f5" />
         </linearGradient>
       </defs>
       <path

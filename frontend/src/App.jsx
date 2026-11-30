@@ -359,7 +359,7 @@ function App() {
         <div
           style={{
             ...styles.toast,
-            backgroundColor:
+            borderLeftColor:
               toast.type === "error"
                 ? "var(--rose)"
                 : toast.type === "success"
@@ -505,7 +505,10 @@ const styles = {
     zIndex: 999,
     padding: "10px 18px",
     borderRadius: "var(--radius-md)",
-    color: "#ffffff",
+    backgroundColor: "var(--bg-elevated)",
+    border: "1px solid var(--border-medium)",
+    borderLeft: "3px solid var(--primary)",
+    color: "var(--text-primary)",
     fontSize: "13px",
     fontWeight: "600",
     boxShadow: "var(--shadow-lg)",

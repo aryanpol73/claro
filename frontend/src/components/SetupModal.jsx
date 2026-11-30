@@ -426,7 +426,7 @@ const styles = {
     marginTop: "6px",
     padding: "9px 16px",
     backgroundColor: "var(--primary)",
-    color: "#ffffff",
+    color: "var(--on-primary)",
     fontWeight: "600",
     fontSize: "13px",
     borderRadius: "var(--radius-md)",
@@ -482,7 +482,7 @@ const styles = {
   doneBtn: {
     padding: "7px 18px",
     backgroundColor: "var(--primary)",
-    color: "#ffffff",
+    color: "var(--on-primary)",
     fontWeight: "600",
     fontSize: "13px",
     borderRadius: "var(--radius-md)",

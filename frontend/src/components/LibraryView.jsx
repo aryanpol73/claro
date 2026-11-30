@@ -173,7 +173,7 @@ const styles = {
     flex: 1,
     height: "100%",
     overflow: "hidden",
-    backgroundColor: "var(--bg-app)",
+    background: "var(--app-canvas)",
     padding: "24px 32px",
     gap: "20px",
   },
