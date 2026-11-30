@@ -199,7 +199,7 @@ export function Sidebar({
                 style={{
                   ...styles.docCard,
                   borderColor: isScoped ? "var(--primary)" : "var(--border-subtle)",
-                  backgroundColor: isScoped ? "rgba(99, 102, 241, 0.08)" : "var(--bg-card)",
+                  backgroundColor: isScoped ? "var(--primary-light)" : "var(--bg-card)",
                 }}
               >
                 {/* Header row */}

@@ -215,7 +215,7 @@ const styles = {
     flex: 1,
     height: "100%",
     overflow: "hidden",
-    backgroundColor: "var(--bg-app)",
+    background: "var(--app-canvas)",
   },
   selectorBar: {
     padding: "10px 24px",
@@ -249,7 +249,7 @@ const styles = {
     fontSize: "12.5px",
     fontWeight: "600",
     backgroundColor: "var(--primary)",
-    color: "#ffffff",
+    color: "var(--on-primary)",
     borderRadius: "var(--radius-md)",
   },
   downloadLink: {
@@ -271,7 +271,7 @@ const styles = {
   viewerPane: {
     flex: 1,
     height: "100%",
-    backgroundColor: "#1e1e24",
+    backgroundColor: "var(--bg-sidebar)",
     borderRight: "1px solid var(--border-subtle)",
   },
   iframe: {

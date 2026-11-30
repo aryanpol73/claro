@@ -93,7 +93,7 @@ export function ChatWorkspace({
             style={{
               ...styles.citationPill,
               backgroundColor: activeCitationIndex === index ? "var(--primary)" : "var(--primary-light)",
-              color: activeCitationIndex === index ? "#ffffff" : "var(--primary)",
+              color: activeCitationIndex === index ? "var(--on-primary)" : "var(--primary)",
             }}
             title={citation ? `${citation.source} (Page ${citation.page || 'N/A'})` : `Source [${index}]`}
           >
@@ -180,7 +180,7 @@ export function ChatWorkspace({
                 <div style={styles.answerStatusBar}>
                   <div style={styles.statusBadgeWrap}>
                     {msg.isError ? (
-                      <span style={{ ...styles.refusedBadge, backgroundColor: "rgba(244, 63, 94, 0.12)", color: "var(--rose)", borderColor: "rgba(244, 63, 94, 0.25)" }}>
+                      <span style={{ ...styles.refusedBadge, backgroundColor: "var(--rose-bg)", color: "var(--rose)", borderColor: "var(--rose-border)" }}>
                         <IconShieldAlert size={14} />
                         <span>System Error</span>
                       </span>
@@ -241,7 +241,7 @@ export function ChatWorkspace({
                             style={{
                               ...styles.citationCard,
                               borderColor: isHighlighted ? "var(--primary)" : "var(--border-subtle)",
-                              backgroundColor: isHighlighted ? "rgba(99, 102, 241, 0.08)" : "var(--bg-elevated)",
+                              backgroundColor: isHighlighted ? "var(--primary-light)" : "var(--bg-elevated)",
                             }}
                           >
                             <div style={styles.citationHeader}>
@@ -355,7 +355,7 @@ const styles = {
     height: "100%",
     overflow: "hidden",
     position: "relative",
-    backgroundColor: "var(--bg-app)",
+    background: "var(--app-canvas)",
   },
   topBanner: {
     padding: "8px 24px",
@@ -475,8 +475,9 @@ const styles = {
   },
   userCard: {
     alignSelf: "flex-end",
-    backgroundColor: "var(--primary-hover)",
-    color: "#ffffff",
+    backgroundColor: "var(--user-bubble)",
+    color: "var(--on-user-bubble)",
+    border: "1px solid var(--border-subtle)",
     padding: "12px 18px",
     borderRadius: "16px 16px 2px 16px",
     maxWidth: "80%",
@@ -493,8 +494,8 @@ const styles = {
     marginTop: "4px",
   },
   assistantCard: {
-    backgroundColor: "var(--bg-card)",
-    border: "1px solid var(--border-subtle)",
+    background: "var(--answer-surface)",
+    border: "1px solid var(--border-accent)",
     borderRadius: "var(--radius-lg)",
     padding: "20px 24px",
     boxShadow: "var(--shadow-md)",
@@ -723,7 +724,7 @@ const styles = {
     gap: "6px",
     padding: "10px 18px",
     backgroundColor: "var(--primary)",
-    color: "#ffffff",
+    color: "var(--on-primary)",
     fontWeight: "600",
     fontSize: "13.5px",
     borderRadius: "var(--radius-md)",

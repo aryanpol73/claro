@@ -149,7 +149,7 @@ export function SynthesisWorkspace({
                     style={{
                       ...styles.paperChip,
                       backgroundColor: isSelected ? "var(--primary)" : "var(--bg-elevated)",
-                      color: isSelected ? "#ffffff" : "var(--text-secondary)",
+                      color: isSelected ? "var(--on-primary)" : "var(--text-secondary)",
                       borderColor: isSelected ? "var(--primary)" : "var(--border-subtle)",
                     }}
                   >
@@ -286,7 +286,7 @@ const styles = {
     flex: 1,
     height: "100%",
     overflow: "hidden",
-    backgroundColor: "var(--bg-app)",
+    background: "var(--app-canvas)",
   },
   configHeader: {
     padding: "20px 32px",
@@ -412,7 +412,7 @@ const styles = {
     gap: "8px",
     padding: "10px 20px",
     backgroundColor: "var(--primary)",
-    color: "#ffffff",
+    color: "var(--on-primary)",
     fontWeight: "600",
     fontSize: "13.5px",
     borderRadius: "var(--radius-md)",
