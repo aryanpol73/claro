@@ -105,6 +105,19 @@ def document_exists(document_id: str) -> bool:
         return False
 
 
+def delete_all_vectors() -> bool:
+    """Remove every vector in the index (used by the "Reset workspace" action)."""
+    index = get_pinecone_index()
+    try:
+        index.delete(delete_all=True)
+    except Exception as e:
+        # Serverless indexes answer 404 "namespace not found" when already empty.
+        message = str(e).lower()
+        if "not found" not in message and "404" not in message:
+            raise
+    return True
+
+
 def delete_vectors_by_document_id(document_id: str) -> int:
     """Purge every vector whose ID is tied to this document_id. Returns count deleted."""
     vector_ids = list_vector_ids_for_document(document_id)
@@ -113,9 +126,9 @@ def delete_vectors_by_document_id(document_id: str) -> int:
         try:
             index = get_pinecone_index()
             index.delete(filter={"document_id": {"$eq": document_id}})
-            return 1
         except Exception:
-            return 0
+            pass
+        return 0
 
     index = get_pinecone_index()
     batch_size = 500
@@ -141,6 +154,7 @@ def store_chunks(chunks: List[Any], embeddings: List[List[float]], batch_size: i
             "document_id": doc_id,
             "source": str(chunk.metadata.get("source", "")),
             "page": page_val,
+            "page_type": str(chunk.metadata.get("page_type") or "page"),
             "chunk_index": i,
         }
 

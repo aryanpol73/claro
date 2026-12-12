@@ -1,9 +1,12 @@
+import json
 import os
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -14,11 +17,15 @@ from backend.config import (
     is_gemini_configured,
     is_groq_configured,
     is_llm_configured,
+    is_key_setup_allowed,
     is_pinecone_configured,
     update_api_keys,
 )
+from backend.agent import run_agent, stream_agent
 from backend.document_metadata import generate_document_id
+from backend.document_loader import load_document
 from backend.document_store import (
+    clear_all_documents,
     delete_document as delete_document_meta,
     get_document as get_document_meta,
     list_documents as list_documents_meta,
@@ -27,19 +34,28 @@ from backend.document_store import (
 )
 from backend.ingestion_pipeline import ingest_document
 from backend.rag import (
-    Citation,
+    PAGE_TYPE_LABELS,
     RAGResponse,
-    ask_rag,
     summarize_document,
     synthesize_cross_documents,
 )
-from backend.vectorstore import delete_vectors_by_document_id, document_exists
+from backend.vectorstore import delete_all_vectors, delete_vectors_by_document_id, document_exists
 
 router = APIRouter()
 
 
+class HistoryTurn(BaseModel):
+    question: str = Field(..., max_length=2000)
+    answer: str = Field(default="", max_length=20000)
+
+
 class QuestionInput(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
+    history: List[HistoryTurn] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Earlier question/answer pairs of this chat, oldest first (conversation memory).",
+    )
     document_id: Optional[str] = Field(
         default=None,
         description="Optional 64-char SHA-256 document_id to scope retrieval.",
@@ -119,6 +135,7 @@ def system_status():
         "allowed_extensions": list(ALLOWED_EXTENSIONS),
         "max_file_size_mb": MAX_FILE_SIZE_MB,
         "llm_model": os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
+        "key_setup_allowed": is_key_setup_allowed(),
     }
 
 
@@ -131,11 +148,17 @@ def get_config():
         "pinecone_configured": is_pinecone_configured(),
         "pinecone_index_name": os.getenv("PINECONE_INDEX_NAME", "academic-files-rag"),
         "llm_model": os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
+        "key_setup_allowed": is_key_setup_allowed(),
     }
 
 
 @router.post("/config/keys")
 def set_api_keys(payload: KeysInput):
+    if not is_key_setup_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail="API keys are managed on the server. Set ALLOW_KEY_SETUP=true on the server to change them here.",
+        )
     result = update_api_keys(
         groq_api_key=payload.groq_api_key,
         google_api_key=payload.google_api_key,
@@ -206,23 +229,40 @@ async def index_all_documents_endpoint():
     }
 
 
+def _agent_kwargs(request: QuestionInput) -> Dict[str, Any]:
+    return {
+        "question": request.question,
+        "history": [turn.model_dump() for turn in request.history],
+        "document_id": request.document_id,
+        "top_k": request.top_k or 4,
+    }
+
+
 @router.post("/ask", response_model=RAGResponse)
 def ask(request: QuestionInput) -> RAGResponse:
-    """Answer a research question using retrieved chunks with cite-or-refuse grounding."""
+    """Answer a research question through the agent, with cite-or-refuse grounding."""
     try:
-        metadata_filter = None
-        if request.document_id:
-            metadata_filter = {"document_id": request.document_id}
-
-        return ask_rag(
-            question=request.question,
-            top_k=request.top_k or 4,
-            metadata_filter=metadata_filter,
-        )
+        return run_agent(**_agent_kwargs(request))
     except Exception as e:
         safe_err = str(e).encode("ascii", "replace").decode("ascii")
         print(f"Error in /ask route: {safe_err}")
         raise HTTPException(status_code=500, detail=f"Failed to answer question: {safe_err}")
+
+
+@router.post("/ask/stream")
+def ask_stream(request: QuestionInput) -> StreamingResponse:
+    """Same as /ask, but streams each agent step as a server-sent event, then the result."""
+    kwargs = _agent_kwargs(request)
+
+    def events():
+        for event in stream_agent(**kwargs):
+            yield f"event: {event['type']}\ndata: {json.dumps(event['data'], default=str)}\n\n"
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/synthesize", response_model=RAGResponse)
@@ -257,22 +297,6 @@ def compare(request: CompareInput) -> RAGResponse:
         raise HTTPException(status_code=500, detail=f"Failed to compare documents: {safe_err}")
 
 
-@router.post("/config/keys")
-def set_keys(payload: KeysInput):
-    """Save or update API credentials."""
-    from backend.config import update_api_keys
-    result = update_api_keys(
-        google_api_key=payload.google_api_key,
-        pinecone_api_key=payload.pinecone_api_key,
-        pinecone_index_name=payload.pinecone_index_name,
-    )
-    return {
-        "status": "success",
-        "message": "Configuration updated successfully",
-        **result,
-    }
-
-
 @router.post("/upload")
 async def upload_file(file: UploadFile = File(...)) -> dict:
     """
@@ -282,10 +306,16 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
     original_filename = Path(file.filename or "document.pdf").name
     file_ext = Path(original_filename).suffix.lower()
 
+    if file_ext == ".ppt":
+        raise HTTPException(
+            status_code=400,
+            detail="Old .ppt files are not supported. Open the file in PowerPoint, save it as .pptx and upload again.",
+        )
+
     if file_ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"Unsupported file format '{file_ext}'. Allowed formats: {', '.join(ALLOWED_EXTENSIONS)}",
+            detail=f"Unsupported file format '{file_ext}'. Allowed formats: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
     try:
@@ -312,7 +342,6 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
 
         # If vector database is not configured yet, save file and extract metadata with pending_index status
         if not is_pinecone_configured():
-            from backend.document_loader import load_document
             try:
                 pages = await run_in_threadpool(load_document, str(stored_path))
                 total_pages = len(pages)
@@ -381,75 +410,6 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=500, detail=f"Failed to process document: {str(e)}")
 
 
-@router.post("/documents/{document_id}/index")
-async def index_document(document_id: str):
-    """Index an uploaded document into Pinecone once API keys are active."""
-    if not is_llm_configured() or not is_pinecone_configured():
-        missing = []
-        if not is_llm_configured():
-            missing.append("GROQ_API_KEY or GOOGLE_API_KEY")
-        if not is_pinecone_configured():
-            missing.append("PINECONE_API_KEY")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot index: {', '.join(missing)} must be configured in Setup.",
-        )
-    meta = get_document_meta(document_id)
-    if not meta:
-        raise HTTPException(status_code=404, detail="Document not found.")
-
-    stored_path = _stored_path_for_document(document_id, meta.get("original_filename"))
-    if not stored_path.exists():
-        raise HTTPException(status_code=404, detail="Underlying document file not found.")
-
-    result = await run_in_threadpool(
-        ingest_document,
-        str(stored_path),
-        document_id,
-        meta.get("original_filename"),
-    )
-    doc_meta = get_document_meta(document_id)
-    result["document"] = doc_meta
-    return result
-
-
-@router.post("/documents/index-all")
-async def index_all_documents():
-    """Index all unindexed documents in the library."""
-    if not is_llm_configured() or not is_pinecone_configured():
-        missing = []
-        if not is_llm_configured():
-            missing.append("GROQ_API_KEY or GOOGLE_API_KEY")
-        if not is_pinecone_configured():
-            missing.append("PINECONE_API_KEY")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot index: {', '.join(missing)} must be configured in Setup.",
-        )
-    docs = list_documents_meta()
-    indexed_count = 0
-    errors = []
-    for doc in docs:
-        doc_id = doc["document_id"]
-        stored_path = _stored_path_for_document(doc_id, doc.get("original_filename"))
-        if stored_path.exists():
-            try:
-                await run_in_threadpool(
-                    ingest_document,
-                    str(stored_path),
-                    doc_id,
-                    doc.get("original_filename"),
-                )
-                indexed_count += 1
-            except Exception as e:
-                errors.append(f"{doc.get('original_filename')}: {e}")
-    return {
-        "indexed_count": indexed_count,
-        "total_documents": len(docs),
-        "errors": errors,
-    }
-
-
 @router.get("/files")
 @router.get("/documents")
 def list_files():
@@ -495,6 +455,61 @@ def summarize_doc(document_id: str):
     return result
 
 
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+}
+
+# Parsed pages of recently viewed documents, for the non-PDF preview.
+_PAGE_CACHE: "OrderedDict[str, List[Any]]" = OrderedDict()
+_PAGE_CACHE_LOCK = Lock()
+_PAGE_CACHE_SIZE = 8
+
+
+def _document_pages(document_id: str, stored_path: Path) -> List[Any]:
+    with _PAGE_CACHE_LOCK:
+        if document_id in _PAGE_CACHE:
+            _PAGE_CACHE.move_to_end(document_id)
+            return _PAGE_CACHE[document_id]
+    pages = load_document(str(stored_path))
+    with _PAGE_CACHE_LOCK:
+        _PAGE_CACHE[document_id] = pages
+        while len(_PAGE_CACHE) > _PAGE_CACHE_SIZE:
+            _PAGE_CACHE.popitem(last=False)
+    return pages
+
+
+@router.get("/documents/{document_id}/pages/{page}")
+async def get_document_page(document_id: str, page: int):
+    """Text of one page, slide or section, for previewing files the browser cannot show."""
+    meta = get_document_meta(document_id)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    stored_path = _stored_path_for_document(document_id, meta.get("original_filename"))
+    if not stored_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored document file not found on disk.")
+
+    pages = await run_in_threadpool(_document_pages, document_id, stored_path)
+    if not pages:
+        raise HTTPException(status_code=404, detail="No readable text in this document.")
+
+    number = min(max(page, 1), len(pages))
+    current = pages[number - 1]
+    page_type = str(current.metadata.get("page_type") or "page")
+    return {
+        "document_id": document_id,
+        "filename": meta.get("original_filename"),
+        "page": number,
+        "page_type": page_type,
+        "page_label": PAGE_TYPE_LABELS.get(page_type, "Page"),
+        "total": len(pages),
+        "text": current.page_content,
+    }
+
+
 @router.get("/documents/{document_id}/file")
 @router.get("/files/{filename}")
 def get_file(document_id: Optional[str] = None, filename: Optional[str] = None):
@@ -527,13 +542,7 @@ def get_file(document_id: Optional[str] = None, filename: Optional[str] = None):
         raise HTTPException(status_code=400, detail="Invalid file path.")
 
     suffix = target_path.suffix.lower()
-    media_type = (
-        "application/pdf"
-        if suffix == ".pdf"
-        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        if suffix == ".docx"
-        else "application/octet-stream"
-    )
+    media_type = MEDIA_TYPES.get(suffix, "application/octet-stream")
 
     # Use inline Content-Disposition so browsers can preview PDFs inside an iframe/embed
     headers = {
@@ -545,6 +554,27 @@ def get_file(document_id: Optional[str] = None, filename: Optional[str] = None):
         media_type=media_type,
         headers=headers,
     )
+
+
+@router.delete("/documents")
+async def reset_workspace() -> dict:
+    """Reset the workspace: delete every vector in Pinecone, every uploaded file and the registry."""
+    vectors_cleared = False
+    if is_pinecone_configured():
+        try:
+            vectors_cleared = await run_in_threadpool(delete_all_vectors)
+        except Exception as e:
+            print(f"RESET ERROR (Pinecone): {e}")
+            raise HTTPException(status_code=500, detail="Could not clear the vector index. Nothing else was deleted.")
+
+    removed = await run_in_threadpool(clear_all_documents)
+    with _PAGE_CACHE_LOCK:
+        _PAGE_CACHE.clear()
+    return {
+        "message": "Workspace reset",
+        "vectors_cleared": vectors_cleared,
+        **removed,
+    }
 
 
 @router.delete("/documents/{document_id}")
@@ -580,6 +610,8 @@ async def delete_document(document_id: str) -> dict:
 
         # 3. Clean up metadata store
         meta_deleted = delete_document_meta(document_id)
+        with _PAGE_CACHE_LOCK:
+            _PAGE_CACHE.pop(document_id, None)
 
         if deleted_vectors == 0 and not file_deleted and not meta_deleted:
             raise HTTPException(

@@ -10,6 +10,12 @@ export function registerServiceWorker() {
     return;
   }
 
+  // In development the service worker would serve stale modules; only use it in builds.
+  if (import.meta.env?.DEV) {
+    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister()));
+    return;
+  }
+
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("/sw.js")

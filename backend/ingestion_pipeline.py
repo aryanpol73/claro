@@ -20,10 +20,10 @@ def ingest_document(
     Ingest a document:
     1. Validates file size.
     2. Computes/validates SHA-256 document_id.
-    3. Extracts pages with PyMuPDF/fallback.
+    3. Extracts pages (PDF), slides (PPTX) or sections (DOCX, TXT, MD).
     4. Attaches document_id and 1-indexed page metadata.
     5. Splits into overlapping chunks.
-    6. Generates vector embeddings using Gemini.
+    6. Generates 768-d embeddings locally with FastEmbed (BAAI/bge-base-en-v1.5).
     7. Cleanses stale vectors for this ID in Pinecone, then upserts new ones.
     8. Records document metadata in the document store.
     """
@@ -101,7 +101,7 @@ def ingest_document(
             "status": "failed",
         }
 
-    # 4. Generate embeddings via Gemini
+    # 4. Generate embeddings locally with FastEmbed (bge-base-en-v1.5)
     embeddings_model = get_embeddings()
     chunk_texts = [chunk.page_content for chunk in chunks]
     embeddings = embeddings_model.embed_documents(chunk_texts)

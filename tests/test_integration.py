@@ -34,7 +34,9 @@ def test_end_to_end_ai_rag_workflow():
         grounded=True,
     )
 
+    registered = {"ddb5bb33dea17c3d30778fddd5c96320b2f08faeedc38b35ac5897f45e407c23"}
     with patch("backend.rag.is_gemini_configured", return_value=True), \
+         patch("backend.hybrid_search.registered_document_ids", return_value=registered), \
          patch("backend.hybrid_search.get_pinecone_index") as mock_pinecone, \
          patch("backend.hybrid_search.get_embeddings") as mock_embeddings, \
          patch("backend.rag._get_llm") as mock_llm_factory:
@@ -96,7 +98,9 @@ def test_end_to_end_cite_or_refuse_on_insufficient_evidence():
         grounded=False,
     )
 
+    registered = {"ddb5bb33dea17c3d30778fddd5c96320b2f08faeedc38b35ac5897f45e407c23"}
     with patch("backend.rag.is_gemini_configured", return_value=True), \
+         patch("backend.hybrid_search.registered_document_ids", return_value=registered), \
          patch("backend.hybrid_search.get_pinecone_index") as mock_pinecone, \
          patch("backend.hybrid_search.get_embeddings") as mock_embeddings, \
          patch("backend.rag._get_llm") as mock_llm_factory:

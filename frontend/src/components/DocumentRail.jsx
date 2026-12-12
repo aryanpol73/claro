@@ -1,0 +1,190 @@
+import React, { useRef, useState } from "react";
+import logo from "../assets/claro-logo-sm.png";
+import { fileKind, locationNoun } from "../citations";
+import { useDismiss } from "../useDismiss";
+import { IconMore, IconPlus, IconSettings, IconX } from "./Icons";
+
+const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
+
+function docStatus(doc) {
+  if (doc.status === "failed") return { text: "Could not read this file", tone: "is-error" };
+  if (doc.status === "pending_index") return { text: "Not indexed yet", tone: "is-warn" };
+  const count = doc.total_pages;
+  const noun = locationNoun(fileKind(doc), count);
+  return { text: count ? `${count} ${noun} · Ready` : "Ready", tone: "" };
+}
+
+function DocRow({ doc, active, onScope, onSummarize, onDelete, apiBase }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useDismiss(menuOpen, () => setMenuOpen(false));
+  const kind = fileKind(doc);
+  const name = doc.original_filename || doc.name;
+  const status = docStatus(doc);
+
+  return (
+    <li className={`doc-row${active ? " is-active" : ""}`}>
+      <button
+        className="doc-main"
+        onClick={() => onScope(active ? "" : doc.document_id)}
+        aria-pressed={active}
+        title={active ? "Searching only this file. Click to search all documents." : "Ask about this file only"}
+      >
+        <span className={`doc-badge ${kind}`}>{kind === "docx" ? "DOC" : kind === "pptx" ? "PPT" : kind.toUpperCase()}</span>
+        <span className="doc-text">
+          <span className="doc-name" style={{ display: "block" }}>{name}</span>
+          <span className={`doc-meta ${status.tone}`}>{status.text}</span>
+        </span>
+      </button>
+      <div ref={menuRef} style={{ position: "relative" }}>
+        <button
+          className="icon-btn doc-more"
+          aria-label={`Actions for ${name}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          <IconMore />
+        </button>
+        {menuOpen && (
+          <div className="menu" role="menu" style={{ right: 0, top: "calc(100% + 4px)" }}>
+            <button className="menu-item" role="menuitem" onClick={() => { setMenuOpen(false); onScope(doc.document_id); }}>
+              Ask about this file only
+            </button>
+            <button className="menu-item" role="menuitem" onClick={() => { setMenuOpen(false); onSummarize(doc); }}>
+              Summarize
+            </button>
+            <a
+              className="menu-item"
+              role="menuitem"
+              href={`${apiBase}/documents/${doc.document_id}/file`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setMenuOpen(false)}
+            >
+              Open original file
+            </a>
+            <div className="menu-sep" />
+            <button className="menu-item is-danger" role="menuitem" onClick={() => { setMenuOpen(false); onDelete(doc); }}>
+              Delete
+            </button>
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export function DocumentRail({
+  documents,
+  scopeId,
+  onScope,
+  onUpload,
+  isUploading,
+  onDelete,
+  onSummarize,
+  onNewChat,
+  systemStatus,
+  onOpenSettings,
+  onClose,
+  apiBase,
+}) {
+  const fileInput = useRef(null);
+  const [dragging, setDragging] = useState(false);
+
+  const connected = systemStatus?.llm_configured && systemStatus?.pinecone_configured;
+  const statusText = !systemStatus
+    ? "Connecting to server…"
+    : connected
+    ? `Connected · ${systemStatus.llm_model || "LLM"}`
+    : "Setup needed";
+
+  function handleDrop(e) {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) onUpload(Array.from(e.dataTransfer.files));
+  }
+
+  return (
+    <aside
+      className={`rail${dragging ? " is-dragging" : ""}`}
+      aria-label="Documents"
+      onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false); }}
+      onDrop={handleDrop}
+    >
+      <div className="rail-brand">
+        <span className="brand"><img src={logo} alt="" />Claro</span>
+        <button className="icon-btn only-mobile" aria-label="Close documents" onClick={onClose}>
+          <IconX />
+        </button>
+      </div>
+
+      <div className="rail-new">
+        <button className="btn btn-secondary btn-block" onClick={onNewChat}>
+          <IconPlus />New chat
+        </button>
+      </div>
+
+      <div className="rail-section-head">
+        <span>Documents · {documents.length}</span>
+        <button className="icon-btn" aria-label="Add documents" onClick={() => fileInput.current?.click()}>
+          <IconPlus />
+        </button>
+      </div>
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept={ACCEPT}
+        multiple
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(e) => {
+          if (e.target.files?.length) onUpload(Array.from(e.target.files));
+          e.target.value = "";
+        }}
+      />
+
+      {documents.length === 0 ? (
+        <p className="rail-empty">No documents yet. Add your notes, slides or papers to start.</p>
+      ) : (
+        <ul className="doc-list" style={{ listStyle: "none", margin: 0 }}>
+          {documents.map((doc) => (
+            <DocRow
+              key={doc.document_id}
+              doc={doc}
+              active={scopeId === doc.document_id}
+              onScope={onScope}
+              onSummarize={onSummarize}
+              onDelete={onDelete}
+              apiBase={apiBase}
+            />
+          ))}
+        </ul>
+      )}
+
+      {isUploading ? (
+        <div className="dropzone is-busy" role="status">
+          <span className="spinner" />Reading and indexing…
+        </div>
+      ) : (
+        documents.length > 0 && (
+          <div className="dropzone">
+            Drop files here or <button onClick={() => fileInput.current?.click()}>browse</button>
+            <br />PDF, Word, PowerPoint, text or Markdown, up to 50 MB
+          </div>
+        )
+      )}
+
+      <div className="rail-footer" style={{ marginTop: documents.length === 0 ? "auto" : 0 }}>
+        <span className="status" role="status">
+          <span className={`status-dot${!systemStatus ? " is-warn" : connected ? "" : " is-off"}`} />
+          <span>{statusText}</span>
+        </span>
+        <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
+          <IconSettings size={17} />
+        </button>
+      </div>
+    </aside>
+  );
+}

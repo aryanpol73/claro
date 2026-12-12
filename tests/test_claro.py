@@ -172,12 +172,19 @@ def test_api_synthesize_handles_unconfigured_keys_gracefully():
         assert "api_key is required" in data["answer"].lower() or "not contain sufficient evidence" in data["answer"].lower() or "no evidence found" in data["answer"].lower()
 
 
-def test_api_config_keys_endpoint():
-    """Verify that /config/keys safely processes configuration updates."""
+def test_api_config_keys_endpoint(tmp_path, monkeypatch):
+    """Verify that /config/keys safely processes configuration updates (writing to a temp .env)."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("LANGSMITH_PROJECT=keep-me\n", encoding="utf-8")
+    monkeypatch.setenv("ALLOW_KEY_SETUP", "true")
     client = TestClient(app)
-    res = client.post("/config/keys", json={"pinecone_index_name": "academic-files-rag"})
+    with patch("backend.config.ENV_FILE", env_file):
+        res = client.post("/config/keys", json={"pinecone_index_name": "academic-files-rag"})
     assert res.status_code == 200
     assert res.json()["status"] == "success"
+    written = env_file.read_text(encoding="utf-8")
+    assert "PINECONE_INDEX_NAME=academic-files-rag" in written
+    assert "LANGSMITH_PROJECT=keep-me" in written  # other settings are preserved
 
 
 def test_api_upload_unconfigured_keys_resilient():
