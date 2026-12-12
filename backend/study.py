@@ -6,6 +6,7 @@ covered / partly covered / missing. The concept map uses the LLM, but every node
 cite the numbered passages it was built from.
 """
 
+import contextvars
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -133,8 +134,10 @@ def check_coverage(
             citations=citations,
         )
 
+    # Each worker runs in a copy of this request's context, so it searches the signed-in user's data.
     with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(check, topics))
+        futures = [pool.submit(contextvars.copy_context().run, check, item) for item in topics]
+        results = [f.result() for f in futures]
 
     return CoverageReport(
         topics=results,

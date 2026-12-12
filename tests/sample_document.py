@@ -11,7 +11,7 @@ def uploaded_notes(client):
     with TemporaryDirectory() as directory:
         uploads = Path(directory)
         with (
-            patch("backend.api.UPLOAD_DIR", uploads),
+            patch("backend.file_store.UPLOAD_DIR", uploads),
             patch("backend.document_store.UPLOAD_DIR", uploads),
             patch("backend.document_store.METADATA_FILE", uploads / "documents_metadata.json"),
             patch("backend.api.is_pinecone_configured", return_value=False),

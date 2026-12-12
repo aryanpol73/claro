@@ -1,7 +1,8 @@
 /** Helpers shared by the study tools. */
+import { apiFetch } from "./auth";
 
 export async function postJson(apiBase, path, body) {
-  const res = await fetch(`${apiBase}${path}`, {
+  const res = await apiFetch(`${apiBase}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

@@ -3,6 +3,7 @@ import { ChatView } from "./components/ChatView";
 import { DocumentRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourcePanel } from "./components/SourcePanel";
+import { apiFetch, signOut } from "./auth";
 import { CoverageView } from "./components/CoverageView";
 import { ConceptMapView } from "./components/ConceptMapView";
 import { getApiBase } from "./config";
@@ -56,7 +57,7 @@ function exportChat(messages) {
   URL.revokeObjectURL(url);
 }
 
-export default function App() {
+export default function App({ user = null }) {
   const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "dark");
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -93,7 +94,7 @@ export default function App() {
 
   const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/health`);
+      const res = await apiFetch(`${API_BASE}/health`);
       if (res.ok) setSystemStatus(await res.json());
     } catch (e) {
       console.warn("Backend not reachable", e);
@@ -102,7 +103,7 @@ export default function App() {
 
   const fetchDocuments = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/documents`);
+      const res = await apiFetch(`${API_BASE}/documents`);
       if (res.ok) {
         const data = await res.json();
         setDocuments(data.documents || data.files || []);
@@ -116,7 +117,7 @@ export default function App() {
     let alive = true;
     (async () => {
       try {
-        const [statusRes, docsRes] = await Promise.all([fetch(`${API_BASE}/health`), fetch(`${API_BASE}/documents`)]);
+        const [statusRes, docsRes] = await Promise.all([apiFetch(`${API_BASE}/health`), apiFetch(`${API_BASE}/documents`)]);
         if (!alive) return;
         if (statusRes.ok) setSystemStatus(await statusRes.json());
         if (docsRes.ok) {
@@ -163,7 +164,7 @@ export default function App() {
       const form = new FormData();
       form.append("file", file);
       try {
-        const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: form });
+        const res = await apiFetch(`${API_BASE}/upload`, { method: "POST", body: form });
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.document_id) {
           showToast(`${file.name}: ${data?.detail || `upload failed (HTTP ${res.status})`}`, "error");
@@ -193,7 +194,7 @@ export default function App() {
     const name = doc.original_filename || doc.name;
     if (!window.confirm(`Delete "${name}"? Its file and all its vectors will be removed.`)) return;
     try {
-      const res = await fetch(`${API_BASE}/documents/${doc.document_id}`, { method: "DELETE" });
+      const res = await apiFetch(`${API_BASE}/documents/${doc.document_id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.detail || "Could not delete the document.", "error");
@@ -211,7 +212,7 @@ export default function App() {
   async function handleReset() {
     if (!window.confirm("Reset the workspace? This deletes every document, its file and all its vectors. This can't be undone.")) return;
     try {
-      const res = await fetch(`${API_BASE}/documents`, { method: "DELETE" });
+      const res = await apiFetch(`${API_BASE}/documents`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(data.detail || "Could not reset the workspace.", "error");
@@ -231,7 +232,7 @@ export default function App() {
 
   async function handleIndexAll() {
     try {
-      const res = await fetch(`${API_BASE}/documents/index-all`, { method: "POST" });
+      const res = await apiFetch(`${API_BASE}/documents/index-all`, { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (res.ok) showToast(`Indexed ${data.indexed_count ?? 0} documents.`, "success");
       else showToast(data.detail || "Indexing failed.", "error");
@@ -266,7 +267,7 @@ export default function App() {
     let errorText = null;
     try {
       try {
-        const res = await fetch(`${API_BASE}/ask/stream`, {
+        const res = await apiFetch(`${API_BASE}/ask/stream`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
           body: JSON.stringify(payload),
@@ -281,7 +282,7 @@ export default function App() {
         console.warn("Streaming unavailable, falling back to /ask", streamErr);
       }
       if (!result) {
-        const res = await fetch(`${API_BASE}/ask`, {
+        const res = await apiFetch(`${API_BASE}/ask`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -386,6 +387,8 @@ export default function App() {
         onDelete={handleDelete}
         onSummarize={handleSummarize}
         onNewChat={handleNewChat}
+        user={user}
+        onSignOut={signOut}
         view={view}
         onOpenView={openView}
         systemStatus={systemStatus}

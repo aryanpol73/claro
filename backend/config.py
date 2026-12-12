@@ -68,6 +68,9 @@ def is_key_setup_allowed() -> bool:
     blocked on Render (which sets RENDER=true), so nobody on the internet can replace
     the deployed backend's keys.
     """
+    # With accounts on, the server is shared: no signed-in user may change its keys.
+    if os.getenv("SUPABASE_URL", "").strip() and os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip():
+        return False
     flag = os.getenv("ALLOW_KEY_SETUP", "").strip().lower()
     if flag:
         return flag in ("1", "true", "yes", "on")

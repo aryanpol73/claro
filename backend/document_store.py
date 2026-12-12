@@ -1,11 +1,27 @@
 import json
 import os
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.auth import auth_enabled, current_user_id
 from backend.config import METADATA_FILE, UPLOAD_DIR
+
+# Columns stored in Supabase; anything else in a row is ignored.
+_COLUMNS = (
+    "document_id", "original_filename", "stored_filename", "file_extension", "size_bytes", "size_mb",
+    "total_pages", "total_chunks", "status", "summary", "key_topics", "uploaded_at",
+)
+
+
+def _cloud():
+    from backend.supabase_client import get_client
+    return get_client()
+
+
+def _clean_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: row.get(k) for k in _COLUMNS if k in row}
 
 _lock = threading.Lock()
 
@@ -67,12 +83,17 @@ def _write_metadata_unlocked(data: Dict[str, Dict[str, Any]]) -> None:
 
 
 def get_document(document_id: str) -> Optional[Dict[str, Any]]:
+    if auth_enabled():
+        rows = _cloud().select_documents(current_user_id(), document_id)
+        return _clean_row(rows[0]) if rows else None
     with _lock:
         data = _read_metadata_unlocked()
         return data.get(document_id)
 
 
 def list_documents() -> List[Dict[str, Any]]:
+    if auth_enabled():
+        return [_clean_row(r) for r in _cloud().select_documents(current_user_id())]
     with _lock:
         data = _read_metadata_unlocked()
         # Also check disk for any files not yet in registry
@@ -119,32 +140,53 @@ def save_document(
     summary: Optional[str] = None,
     key_topics: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    if auth_enabled():
+        user_id = current_user_id()
+        existing = get_document(document_id) or {}
+        row = _merge_entry(existing, document_id, original_filename, stored_filename, size_bytes, file_extension,
+                           total_pages, total_chunks, status, summary, key_topics)
+        return _clean_row(_cloud().upsert_document({"user_id": user_id, **row}))
     with _lock:
         data = _read_metadata_unlocked()
-        doc_entry = data.get(document_id, {})
-        doc_entry.update({
-            "document_id": document_id,
-            "original_filename": original_filename,
-            "stored_filename": stored_filename,
-            "file_extension": file_extension,
-            "size_bytes": size_bytes,
-            "size_mb": round(size_bytes / (1024 * 1024), 2),
-            "uploaded_at": doc_entry.get("uploaded_at") or datetime.utcnow().isoformat() + "Z",
-            "total_pages": total_pages if total_pages is not None else doc_entry.get("total_pages"),
-            "total_chunks": total_chunks if total_chunks is not None else doc_entry.get("total_chunks"),
-            "status": status,
-        })
-        if summary is not None:
-            doc_entry["summary"] = summary
-        if key_topics is not None:
-            doc_entry["key_topics"] = key_topics
-
+        doc_entry = _merge_entry(data.get(document_id, {}), document_id, original_filename, stored_filename,
+                                 size_bytes, file_extension, total_pages, total_chunks, status, summary, key_topics)
         data[document_id] = doc_entry
         _write_metadata_unlocked(data)
         return doc_entry
 
 
+def _merge_entry(doc_entry, document_id, original_filename, stored_filename, size_bytes, file_extension,
+                 total_pages, total_chunks, status, summary, key_topics) -> Dict[str, Any]:
+    doc_entry = dict(doc_entry)
+    doc_entry.update({
+        "document_id": document_id,
+        "original_filename": original_filename,
+        "stored_filename": stored_filename,
+        "file_extension": file_extension,
+        "size_bytes": size_bytes,
+        "size_mb": round(size_bytes / (1024 * 1024), 2),
+        "uploaded_at": doc_entry.get("uploaded_at") or datetime.now(timezone.utc).isoformat(),
+        "total_pages": total_pages if total_pages is not None else doc_entry.get("total_pages"),
+        "total_chunks": total_chunks if total_chunks is not None else doc_entry.get("total_chunks"),
+        "status": status,
+    })
+    if summary is not None:
+        doc_entry["summary"] = summary
+    if key_topics is not None:
+        doc_entry["key_topics"] = key_topics
+    return doc_entry
+
+
 def update_document_summary(document_id: str, summary: str, key_topics: Optional[List[str]] = None) -> bool:
+    if auth_enabled():
+        existing = get_document(document_id)
+        if not existing:
+            return False
+        existing["summary"] = summary
+        if key_topics:
+            existing["key_topics"] = key_topics
+        _cloud().upsert_document({"user_id": current_user_id(), **existing})
+        return True
     with _lock:
         data = _read_metadata_unlocked()
         if document_id in data:
@@ -167,6 +209,10 @@ def registered_document_ids() -> set[str]:
 
 def clear_all_documents() -> Dict[str, int]:
     """Delete every uploaded file and empty the registry. Returns what was removed."""
+    if auth_enabled():
+        from backend.file_store import delete_all_files
+        files_deleted = delete_all_files()
+        return {"documents_removed": _cloud().delete_documents(current_user_id()), "files_deleted": files_deleted}
     with _lock:
         data = _read_metadata_unlocked()
         files_deleted = 0
@@ -184,6 +230,8 @@ def clear_all_documents() -> Dict[str, int]:
 
 
 def delete_document(document_id: str) -> bool:
+    if auth_enabled():
+        return _cloud().delete_documents(current_user_id(), document_id) > 0
     with _lock:
         data = _read_metadata_unlocked()
         if document_id in data:

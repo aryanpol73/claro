@@ -3,7 +3,7 @@
    Fast caching, offline shell support & background resilience
    ========================================================================== */
 
-const CACHE_NAME = 'claro-cache-v3';
+const CACHE_NAME = 'claro-cache-v4';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -56,6 +56,12 @@ self.addEventListener('fetch', (event) => {
 
   // Skip non-GET or cross-origin extension requests
   if (request.method !== 'GET' || !url.protocol.startsWith('http')) {
+    return;
+  }
+
+  // Other sites (the Render API, Supabase sign-in, Google): never touch or cache them.
+  // Their responses are per-user, and a shared device must not serve one user's data to another.
+  if (url.origin !== self.location.origin) {
     return;
   }
 

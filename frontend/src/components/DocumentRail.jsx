@@ -3,6 +3,7 @@ import logo from "../assets/claro-logo-sm.png";
 import { fileKind, locationNoun } from "../citations";
 import { useDismiss } from "../useDismiss";
 import { IconCheckCircle, IconList, IconMore, IconPlus, IconSettings, IconX } from "./Icons";
+import { openFile } from "../auth";
 
 const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
 
@@ -53,16 +54,13 @@ function DocRow({ doc, active, onScope, onSummarize, onDelete, apiBase }) {
             <button className="menu-item" role="menuitem" onClick={() => { setMenuOpen(false); onSummarize(doc); }}>
               Summarize
             </button>
-            <a
+            <button
               className="menu-item"
               role="menuitem"
-              href={`${apiBase}/documents/${doc.document_id}/file`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => setMenuOpen(false)}
+              onClick={() => { setMenuOpen(false); openFile(`${apiBase}/documents/${doc.document_id}/file`); }}
             >
               Open original file
-            </a>
+            </button>
             <div className="menu-sep" />
             <button className="menu-item is-danger" role="menuitem" onClick={() => { setMenuOpen(false); onDelete(doc); }}>
               Delete
@@ -83,6 +81,8 @@ export function DocumentRail({
   onDelete,
   onSummarize,
   onNewChat,
+  user,
+  onSignOut,
   view,
   onOpenView,
   systemStatus,
@@ -188,7 +188,18 @@ export function DocumentRail({
         )
       )}
 
-      <div className="rail-footer" style={{ marginTop: documents.length === 0 ? "auto" : 0 }}>
+      {user && (
+        <div className="rail-account" style={{ marginTop: documents.length === 0 ? "auto" : 0 }}>
+          {user.avatar ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" /> : <span className="rail-avatar">{(user.name || "?").slice(0, 1).toUpperCase()}</span>}
+          <span className="rail-account-text">
+            <strong title={user.name}>{user.name}</strong>
+            {user.email !== user.name && <small title={user.email}>{user.email}</small>}
+          </span>
+          <button className="btn btn-ghost btn-sm" onClick={onSignOut}>Sign out</button>
+        </div>
+      )}
+
+      <div className="rail-footer" style={{ marginTop: documents.length === 0 && !user ? "auto" : 0 }}>
         <span className="status" role="status">
           <span className={`status-dot${!systemStatus ? " is-warn" : connected ? "" : " is-off"}`} />
           <span>{statusText}</span>

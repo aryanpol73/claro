@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { locationLabel, percent } from "../citations";
 import { AgentSteps } from "./AgentSteps";
+import { apiFetch, openFile } from "../auth";
 import { IconChevronLeft, IconChevronRight, IconExternal, IconX } from "./Icons";
 
 const ROUTE_LABELS = {
@@ -41,7 +42,7 @@ function SourceViewer({ citation, apiBase, isPdf }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${apiBase}/documents/${citation.document_id}/pages/${page}`)
+    apiFetch(`${apiBase}/documents/${citation.document_id}/pages/${page}`)
       .then(async (res) => {
         const body = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -62,7 +63,7 @@ function SourceViewer({ citation, apiBase, isPdf }) {
   }, [apiBase, citation.document_id, page]);
 
   const range = data && data.page === citation.page ? findPassage(data.text, citation.snippet) : null;
-  const originalUrl = `${apiBase}/documents/${citation.document_id}/file${isPdf ? `#page=${page}` : ""}`;
+  const fileUrl = `${apiBase}/documents/${citation.document_id}/file`;
 
   return (
     <>
@@ -91,9 +92,9 @@ function SourceViewer({ citation, apiBase, isPdf }) {
             <IconChevronRight size={14} />
           </button>
         </div>
-        <a href={originalUrl} target="_blank" rel="noreferrer">
-          {isPdf ? "Open full PDF" : "Download original"} <IconExternal size={13} style={{ verticalAlign: "-2px" }} />
-        </a>
+        <button type="button" className="link-btn" onClick={() => openFile(fileUrl, isPdf ? `#page=${page}` : "")}>
+          {isPdf ? "Open full PDF" : "Open original"} <IconExternal size={13} style={{ verticalAlign: "-2px" }} />
+        </button>
       </div>
     </>
   );
