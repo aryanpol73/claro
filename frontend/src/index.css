@@ -1,34 +1,34 @@
 /* ==========================================================================
-   Claro design system: "Ivory Court"
-   Ivory paper, a royal-navy rail with a gilt edge, Libre Caslon headings and
-   Atkinson Hyperlegible body text. Light is the default; dark is the same
+   Claro design system: "Amethyst Court"
+   A deep amethyst rail with gold edges on a pale lilac-white canvas, Lora
+   headings and Nunito Sans body text. Light is the default; dark is the same
    palette at night. Matte: flat fields, 1px borders, no glow or glass.
    Every text colour below meets 4.5:1 contrast on its background.
    ========================================================================== */
 
 :root {
   color-scheme: light;
-  --bg: #f7f3ea;
-  --bg-rail: #1c2541;
-  --surface: #fffdf8;
-  --surface-2: #efe8d9;
-  --surface-hover: #f3ede0;
-  --border: #ded5c2;
-  --border-strong: #c9bda3;
+  --bg: #f6f3f7;
+  --bg-rail: #2b1747;
+  --surface: #fdfbfd;
+  --surface-2: #ede7f0;
+  --surface-hover: #f2edf4;
+  --border: #e0d7e5;
+  --border-strong: #cdc0d5;
 
-  --text: #1b2340;
-  --text-2: #2d3552;
-  --text-3: #464d64;
-  --text-muted: #5b6070;
+  --text: #1f1530;
+  --text-2: #3c3150;
+  --text-3: #4e4360;
+  --text-muted: #61566f;
 
-  --accent: #2f4aa0;
-  --accent-text: #2a4294;
-  --accent-soft: rgba(47, 74, 160, 0.09);
-  --on-accent: #fffdf8;
+  --accent: #5b2e91;
+  --accent-text: #5b2e91;
+  --accent-soft: rgba(91, 46, 145, 0.09);
+  --on-accent: #fdfbfd;
   --gilt: #b08d3c;
 
-  --good: #22683f;
-  --good-soft: rgba(34, 104, 63, 0.08);
+  --good: #22694a;
+  --good-soft: rgba(34, 105, 74, 0.08);
   --warn: #7d5700;
   --warn-soft: rgba(176, 141, 60, 0.10);
   --warn-border: rgba(176, 141, 60, 0.45);
@@ -36,40 +36,40 @@
   --danger-soft: rgba(161, 48, 42, 0.07);
   --danger-border: rgba(161, 48, 42, 0.32);
 
-  --paper: #fffefa;
-  --paper-text: #1f2433;
-  --mark: rgba(201, 160, 60, 0.34);
+  --paper: #ffffff;
+  --paper-text: #1f1530;
+  --mark: rgba(201, 160, 60, 0.32);
 
   --badge-pdf: #a1302a;
-  --badge-doc: #2f4aa0;
+  --badge-doc: #3a4fa8;
   --badge-ppt: #8a4a12;
-  --badge-txt: #464d64;
-  --badge-md: #22683f;
+  --badge-txt: #4e4360;
+  --badge-md: #22694a;
 
-  /* The rail is deep navy in both themes, so it has its own text colours. */
-  --rail-text: #f2ede1;
-  --rail-text-2: #d3d6e2;
-  --rail-muted: #a9b0c6;
-  --rail-hover: #253055;
-  --rail-active: #2c3760;
-  --rail-line: #2c3658;
+  /* The rail is deep amethyst in both themes, so it has its own text colours. */
+  --rail-text: #f4eef8;
+  --rail-text-2: #ddd2e8;
+  --rail-muted: #c8b8da;
+  --rail-hover: #392059;
+  --rail-active: #40256a;
+  --rail-line: #3d2462;
   --rail-edge: #b08d3c;
-  --rail-focus: #d2b46e;
-  --rail-badge-pdf: #f0a29c;
-  --rail-badge-doc: #bcc7f0;
-  --rail-badge-ppt: #e9b27e;
-  --rail-badge-txt: #c9ccd8;
-  --rail-badge-md: #9fd3b2;
+  --rail-focus: #d9b46e;
+  --rail-badge-pdf: #f2a9a3;
+  --rail-badge-doc: #c3ccf3;
+  --rail-badge-ppt: #ebb683;
+  --rail-badge-txt: #d8d0e2;
+  --rail-badge-md: #a4d8b8;
 
-  --font: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Libre Caslon Text", Georgia, "Times New Roman", serif;
+  --font: "Nunito Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Lora", Georgia, "Times New Roman", serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --shadow: 0 1px 0 rgba(27, 35, 64, 0.05), 0 10px 28px rgba(27, 35, 64, 0.13);
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .25 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --radius-sm: 5px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --shadow: 0 1px 0 rgba(31, 21, 48, 0.05), 0 10px 28px rgba(31, 21, 48, 0.13);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .38 0 0 0 0 .3 0 0 0 0 .45 0 0 0 .045 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --rail-w: 288px;
   --rail-icons-w: 64px;
   --panel-w: 440px;
@@ -77,27 +77,27 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #12172a;
-  --bg-rail: #0c1020;
-  --surface: #1a2036;
-  --surface-2: #222943;
-  --surface-hover: #1f2640;
-  --border: #2e3653;
-  --border-strong: #3e4767;
+  --bg: #140f1d;
+  --bg-rail: #0f0a17;
+  --surface: #1c1528;
+  --surface-2: #251c34;
+  --surface-hover: #211931;
+  --border: #342846;
+  --border-strong: #433556;
 
-  --text: #f2ede1;
-  --text-2: #dcd8ce;
-  --text-3: #c1c2cc;
-  --text-muted: #a5aabb;
+  --text: #efe9f4;
+  --text-2: #d6cde0;
+  --text-3: #bfb4cc;
+  --text-muted: #a99cb8;
 
-  --accent: #aebbea;
-  --accent-text: #bfcaf0;
-  --accent-soft: rgba(174, 187, 234, 0.13);
-  --on-accent: #12172a;
-  --gilt: #c9aa62;
+  --accent: #c9a8f0;
+  --accent-text: #d3b8f5;
+  --accent-soft: rgba(201, 168, 240, 0.14);
+  --on-accent: #140f1d;
+  --gilt: #d9b46e;
 
-  --good: #8cc7a2;
-  --good-soft: rgba(140, 199, 162, 0.10);
+  --good: #8fcba8;
+  --good-soft: rgba(143, 203, 168, 0.10);
   --warn: #e3c072;
   --warn-soft: rgba(227, 192, 114, 0.08);
   --warn-border: rgba(227, 192, 114, 0.32);
@@ -105,22 +105,23 @@
   --danger-soft: rgba(240, 149, 154, 0.10);
   --danger-border: rgba(240, 149, 154, 0.32);
 
-  --paper: #f7f3ea;
-  --paper-text: #1f2433;
+  --paper: #f6f3f7;
+  --paper-text: #1f1530;
   --mark: rgba(201, 160, 60, 0.42);
 
-  --badge-pdf: #f0a29c;
-  --badge-doc: #bcc7f0;
-  --badge-ppt: #e9b27e;
-  --badge-txt: #c9ccd8;
-  --badge-md: #9fd3b2;
+  --badge-pdf: #f2a9a3;
+  --badge-doc: #c3ccf3;
+  --badge-ppt: #ebb683;
+  --badge-txt: #d8d0e2;
+  --badge-md: #a4d8b8;
 
-  --rail-hover: #161c33;
-  --rail-active: #1f2640;
-  --rail-line: #1f2640;
-  --rail-edge: rgba(201, 170, 98, 0.4);
+  --rail-muted: #b3a5c4;
+  --rail-hover: #1a1327;
+  --rail-active: #251c34;
+  --rail-line: #251c34;
+  --rail-edge: rgba(201, 170, 98, 0.45);
   --shadow: 0 1px 0 rgba(0, 0, 0, 0.3), 0 12px 30px rgba(0, 0, 0, 0.45);
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .8 0 0 0 0 .78 0 0 0 0 .7 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .85 0 0 0 0 .8 0 0 0 0 .9 0 0 0 .035 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 /* ---------- Base ---------- */
@@ -165,7 +166,7 @@ h1, h2, h3, h4, p {
 .md-content h2,
 .brand {
   font-family: var(--font-display);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
@@ -1058,6 +1059,8 @@ a {
 }
 
 .icon-rail .brand-mark { margin-bottom: 10px; }
+.rail .brand-mark,
+.icon-rail .brand-mark { border-color: var(--rail-focus); color: var(--rail-focus); }
 .icon-rail-sep { width: 28px; height: 1px; background: var(--rail-line); margin: 4px 0; }
 .icon-rail-spacer { flex: 1; }
 
@@ -1095,7 +1098,7 @@ a {
   padding: 0 4px;
   border-radius: 8px;
   background: var(--rail-focus);
-  color: #1c2541;
+  color: #2b1747;
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;
