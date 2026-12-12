@@ -256,6 +256,59 @@ export function DocumentRail({
 }
 
 /**
+ * Phone navigation: a bar along the bottom of the screen. A pill slides to the
+ * active item. Library opens the documents drawer above the bar, and tapping it
+ * again closes it.
+ */
+export function BottomNav({ view, onOpenView, documents, railOpen, onToggleRail, onOpenSettings }) {
+  const items = [
+    { id: "chat", label: "Chat", Icon: IconChat, page: true },
+    { id: "coverage", label: "Coverage", Icon: IconCheckCircle, page: true },
+    { id: "map", label: "Map", Icon: IconMap, page: true },
+    { id: "library", label: "Library", Icon: IconFile, count: documents.length },
+    { id: "settings", label: "Settings", Icon: IconSettings },
+  ];
+  const isActive = (item) => (item.id === "library" ? railOpen : item.page && !railOpen && view === item.id);
+  const activeIndex = items.findIndex(isActive);
+
+  function handle(item) {
+    if (item.id === "library") onToggleRail();
+    else if (item.id === "settings") onOpenSettings();
+    else onOpenView(item.id);
+  }
+
+  return (
+    <nav
+      className="bottom-nav"
+      aria-label="Main"
+      style={{ "--nav-count": items.length, "--nav-index": Math.max(activeIndex, 0) }}
+    >
+      <span className={`bottom-nav-pill${activeIndex < 0 ? " is-hidden" : ""}`} aria-hidden="true" />
+      {items.map((item) => {
+        const active = isActive(item);
+        const { Icon } = item;
+        return (
+          <button
+            key={item.id}
+            className={`bottom-nav-item${active ? " is-active" : ""}`}
+            aria-current={item.page && active ? "page" : undefined}
+            aria-expanded={item.id === "library" ? railOpen : undefined}
+            aria-label={item.count ? `${item.label}, ${item.count} documents` : item.label}
+            onClick={() => handle(item)}
+          >
+            <span className="bottom-nav-icon">
+              <Icon size={21} />
+              {item.count > 0 && <span className="bottom-nav-count" aria-hidden="true">{item.count}</span>}
+            </span>
+            <span className="bottom-nav-label" aria-hidden="true">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/**
  * The collapsed sidebar: one column of labelled icons. Documents and the account
  * open the full sidebar over the chat; Ctrl+B or the last icon pins it open.
  */
