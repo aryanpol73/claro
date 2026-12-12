@@ -15,6 +15,12 @@ const SUPPORTED = [".pdf", ".docx", ".pptx", ".txt", ".md"];
 const MEMORY_TURNS = 4;
 const WIDE = "(min-width: 1200px)";
 
+// The free Render server sleeps when idle and can take a minute to start again.
+// Keep trying the health check until it answers, then give up after a few minutes.
+const RETRY_DELAYS_MS = [2000, 3000, 5000];
+const SLOW_AFTER_MS = 4000;
+const GIVE_UP_AFTER_MS = 3 * 60 * 1000;
+
 /** Read a server-sent-events response, calling onEvent(type, data) for each event. */
 async function readEventStream(response, onEvent) {
   const reader = response.body.getReader();
@@ -60,6 +66,9 @@ function exportChat(messages) {
 export default function App({ user = null }) {
   const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "dark");
   const [systemStatus, setSystemStatus] = useState(null);
+  // "connecting" -> "waking" (slow or failing, still retrying) -> "online" or "offline" (gave up).
+  const [connection, setConnection] = useState("connecting");
+  const [connectRun, setConnectRun] = useState(0);
   const [documents, setDocuments] = useState([]);
   const [messages, setMessages] = useState([]);
   const [isAsking, setIsAsking] = useState(false);
@@ -115,22 +124,48 @@ export default function App({ user = null }) {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
+    let retryTimer;
+    let attempt = 0;
+    const started = Date.now();
+    // A sleeping server often holds the first request open while it starts, so say
+    // it is waking up if no answer has come back after a few seconds.
+    const slowTimer = setTimeout(() => alive && setConnection("waking"), SLOW_AFTER_MS);
+
+    async function tryConnect() {
       try {
-        const [statusRes, docsRes] = await Promise.all([apiFetch(`${API_BASE}/health`), apiFetch(`${API_BASE}/documents`)]);
+        const res = await apiFetch(`${API_BASE}/health`);
+        if (!res.ok) throw new Error(`Health check returned ${res.status}`);
+        const status = await res.json();
         if (!alive) return;
-        if (statusRes.ok) setSystemStatus(await statusRes.json());
-        if (docsRes.ok) {
-          const data = await docsRes.json();
-          setDocuments(data.documents || data.files || []);
-        }
+        clearTimeout(slowTimer);
+        setSystemStatus(status);
+        setConnection("online");
+        fetchDocuments();
       } catch (e) {
-        console.warn("Backend not reachable", e);
+        if (!alive) return;
+        console.warn("Backend not reachable yet", e);
+        if (Date.now() - started > GIVE_UP_AFTER_MS) {
+          clearTimeout(slowTimer);
+          setConnection("offline");
+          return;
+        }
+        setConnection("waking");
+        retryTimer = setTimeout(tryConnect, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]);
+        attempt += 1;
       }
-    })();
+    }
+
+    tryConnect();
     return () => {
       alive = false;
+      clearTimeout(slowTimer);
+      clearTimeout(retryTimer);
     };
+  }, [connectRun, fetchDocuments]);
+
+  const retryConnection = useCallback(() => {
+    setConnection("connecting");
+    setConnectRun((n) => n + 1);
   }, []);
 
   // Escape closes the drawers when they cover the chat
@@ -392,6 +427,8 @@ export default function App({ user = null }) {
         view={view}
         onOpenView={openView}
         systemStatus={systemStatus}
+        connection={connection}
+        onRetryConnection={retryConnection}
         onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
         onClose={() => setRailOpen(false)}
         apiBase={API_BASE}
