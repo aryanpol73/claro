@@ -40,6 +40,7 @@ from backend.rag import (
     synthesize_cross_documents,
 )
 from backend.vectorstore import delete_all_vectors, delete_vectors_by_document_id, document_exists
+from backend.study import ConceptMap, CoverageReport, StudyError, build_concept_map, check_coverage
 
 router = APIRouter()
 
@@ -263,6 +264,54 @@ def ask_stream(request: QuestionInput) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+class CoverageInput(BaseModel):
+    syllabus_text: Optional[str] = Field(default=None, max_length=20000)
+    syllabus_document_id: Optional[str] = None
+    document_ids: List[str] = Field(default_factory=list, max_length=50)
+
+
+class ConceptMapInput(BaseModel):
+    topic: str = Field(min_length=1, max_length=300)
+    document_id: Optional[str] = None
+
+
+def _document_text(document_id: str) -> str:
+    meta = get_document_meta(document_id)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Syllabus document not found.")
+    path = _stored_path_for_document(document_id, meta.get("original_filename"))
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="The syllabus file is missing on the server. Upload it again.")
+    return "\n".join(page.page_content for page in load_document(str(path)))
+
+
+@router.post("/study/coverage", response_model=CoverageReport)
+def syllabus_coverage(request: CoverageInput) -> CoverageReport:
+    """Label every syllabus topic covered, partly covered or missing in the notes, with page links."""
+    text = (request.syllabus_text or "").strip()
+    if not text and request.syllabus_document_id:
+        text = _document_text(request.syllabus_document_id)
+    if not text:
+        raise HTTPException(status_code=400, detail="Paste your syllabus or pick the syllabus document.")
+    try:
+        return check_coverage(
+            text,
+            document_ids=request.document_ids or None,
+            exclude_document_id=request.syllabus_document_id,
+        )
+    except StudyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/study/concept-map", response_model=ConceptMap)
+def concept_map(request: ConceptMapInput) -> ConceptMap:
+    """Build a clickable concept map for a unit or topic, every node cited."""
+    try:
+        return build_concept_map(request.topic, document_id=request.document_id or None)
+    except StudyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/synthesize", response_model=RAGResponse)
