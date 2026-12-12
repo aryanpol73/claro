@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -13,7 +13,6 @@ from starlette.concurrency import run_in_threadpool
 from backend.config import (
     ALLOWED_EXTENSIONS,
     MAX_FILE_SIZE_MB,
-    UPLOAD_DIR,
     is_gemini_configured,
     is_groq_configured,
     is_llm_configured,
@@ -22,6 +21,8 @@ from backend.config import (
     update_api_keys,
 )
 from backend.agent import run_agent, stream_agent
+from backend.auth import auth_enabled, current_user_id, has_user, require_user
+from backend import file_store
 from backend.document_metadata import generate_document_id
 from backend.document_loader import load_document
 from backend.document_store import (
@@ -42,7 +43,7 @@ from backend.rag import (
 from backend.vectorstore import delete_all_vectors, delete_vectors_by_document_id, document_exists
 from backend.study import ConceptMap, CoverageReport, StudyError, build_concept_map, check_coverage
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 class HistoryTurn(BaseModel):
@@ -99,17 +100,12 @@ class KeysInput(BaseModel):
 
 
 
-def _stored_path_for_document(document_id: str, original_filename: Optional[str] = None) -> Path:
-    """Map a SHA-256 document_id to a file under uploads/, preserving extension."""
-    upload_folder = Path(UPLOAD_DIR)
-    if original_filename:
-        suffix = Path(original_filename).suffix or ".pdf"
-        return upload_folder / f"{document_id}{suffix}"
-
-    matches = list(upload_folder.glob(f"{document_id}.*"))
-    if matches:
-        return matches[0]
-    return upload_folder / f"{document_id}.pdf"
+def _local_file(document_id: str, original_filename: Optional[str] = None) -> Optional[Path]:
+    """Local copy of a stored document (fetched from permanent storage if needed)."""
+    if original_filename is None:
+        meta = get_document_meta(document_id)
+        original_filename = meta.get("original_filename") if meta else None
+    return file_store.local_file(document_id, original_filename)
 
 
 @router.get("/")
@@ -125,7 +121,7 @@ def home():
 @router.get("/health")
 @router.get("/status")
 def system_status():
-    docs = list_documents_meta()
+    docs = list_documents_meta() if has_user() else []
     return {
         "status": "ready",
         "groq_configured": is_groq_configured(),
@@ -137,6 +133,7 @@ def system_status():
         "max_file_size_mb": MAX_FILE_SIZE_MB,
         "llm_model": os.getenv("LLM_MODEL", "openai/gpt-oss-20b"),
         "key_setup_allowed": is_key_setup_allowed(),
+        "auth_enabled": auth_enabled(),
     }
 
 
@@ -181,9 +178,9 @@ async def index_document_endpoint(document_id: str):
     if not meta:
         raise HTTPException(status_code=404, detail="Document not found.")
 
-    file_path = _stored_path_for_document(document_id, meta.get("original_filename"))
-    if not file_path.is_file():
-        raise HTTPException(status_code=404, detail="Stored document file not found on disk.")
+    file_path = await run_in_threadpool(_local_file, document_id, meta.get("original_filename"))
+    if not file_path:
+        raise HTTPException(status_code=404, detail="Stored document file not found.")
 
     if not is_pinecone_configured():
         raise HTTPException(status_code=400, detail="PINECONE_API_KEY is required to index documents.")
@@ -211,8 +208,8 @@ async def index_all_documents_endpoint():
     results = []
     for doc in docs:
         doc_id = doc.get("document_id")
-        file_path = _stored_path_for_document(doc_id, doc.get("original_filename"))
-        if file_path.is_file():
+        file_path = await run_in_threadpool(_local_file, doc_id, doc.get("original_filename"))
+        if file_path:
             try:
                 res = await run_in_threadpool(
                     ingest_document,
@@ -281,9 +278,9 @@ def _document_text(document_id: str) -> str:
     meta = get_document_meta(document_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Syllabus document not found.")
-    path = _stored_path_for_document(document_id, meta.get("original_filename"))
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="The syllabus file is missing on the server. Upload it again.")
+    path = _local_file(document_id, meta.get("original_filename"))
+    if not path:
+        raise HTTPException(status_code=404, detail="The syllabus file is missing. Upload it again.")
     return "\n".join(page.page_content for page in load_document(str(path)))
 
 
@@ -368,7 +365,6 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
         )
 
     try:
-        os.makedirs(UPLOAD_DIR, exist_ok=True)
         file_bytes = await file.read()
 
         if not file_bytes:
@@ -384,10 +380,7 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
             )
 
         document_id = generate_document_id(file_bytes)
-        stored_path = _stored_path_for_document(document_id, original_filename)
-
-        if not stored_path.is_file():
-            stored_path.write_bytes(file_bytes)
+        stored_path = await run_in_threadpool(file_store.save_file, document_id, original_filename, file_bytes)
 
         # If vector database is not configured yet, save file and extract metadata with pending_index status
         if not is_pinecone_configured():
@@ -513,19 +506,20 @@ MEDIA_TYPES = {
 }
 
 # Parsed pages of recently viewed documents, for the non-PDF preview.
-_PAGE_CACHE: "OrderedDict[str, List[Any]]" = OrderedDict()
+_PAGE_CACHE: "OrderedDict[tuple, List[Any]]" = OrderedDict()
 _PAGE_CACHE_LOCK = Lock()
 _PAGE_CACHE_SIZE = 8
 
 
 def _document_pages(document_id: str, stored_path: Path) -> List[Any]:
+    key = (current_user_id(), document_id)
     with _PAGE_CACHE_LOCK:
-        if document_id in _PAGE_CACHE:
-            _PAGE_CACHE.move_to_end(document_id)
-            return _PAGE_CACHE[document_id]
+        if key in _PAGE_CACHE:
+            _PAGE_CACHE.move_to_end(key)
+            return _PAGE_CACHE[key]
     pages = load_document(str(stored_path))
     with _PAGE_CACHE_LOCK:
-        _PAGE_CACHE[document_id] = pages
+        _PAGE_CACHE[key] = pages
         while len(_PAGE_CACHE) > _PAGE_CACHE_SIZE:
             _PAGE_CACHE.popitem(last=False)
     return pages
@@ -537,9 +531,9 @@ async def get_document_page(document_id: str, page: int):
     meta = get_document_meta(document_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Document not found.")
-    stored_path = _stored_path_for_document(document_id, meta.get("original_filename"))
-    if not stored_path.is_file():
-        raise HTTPException(status_code=404, detail="Stored document file not found on disk.")
+    stored_path = await run_in_threadpool(_local_file, document_id, meta.get("original_filename"))
+    if not stored_path:
+        raise HTTPException(status_code=404, detail="Stored document file not found.")
 
     pages = await run_in_threadpool(_document_pages, document_id, stored_path)
     if not pages:
@@ -562,46 +556,24 @@ async def get_document_page(document_id: str, page: int):
 @router.get("/documents/{document_id}/file")
 @router.get("/files/{filename}")
 def get_file(document_id: Optional[str] = None, filename: Optional[str] = None):
-    """Stream/view an uploaded document PDF or DOCX."""
-    upload_folder = Path(UPLOAD_DIR).resolve()
-
-    target_path = None
-    original_display_name = "document.pdf"
-
-    if document_id and len(document_id) == 64:
-        target_path = _stored_path_for_document(document_id).resolve()
-        meta = get_document_meta(document_id)
-        if meta and meta.get("original_filename"):
-            original_display_name = meta["original_filename"]
-    elif filename:
-        clean_name = Path(filename).name
-        target_path = (upload_folder / clean_name).resolve()
-        original_display_name = clean_name
-        # If filename was a document_id or has document_id prefix, check metadata
-        stem = Path(clean_name).stem
-        if len(stem) == 64:
-            meta = get_document_meta(stem)
-            if meta and meta.get("original_filename"):
-                original_display_name = meta["original_filename"]
-
-    if not target_path or not target_path.exists():
+    """Serve the current user's original file inline, so PDFs preview in the browser."""
+    if not document_id and filename:
+        document_id = Path(filename).stem
+    if not document_id or len(document_id) != 64 or not document_id.isalnum():
         raise HTTPException(status_code=404, detail="File not found.")
 
-    if not target_path.is_relative_to(upload_folder):
-        raise HTTPException(status_code=400, detail="Invalid file path.")
+    meta = get_document_meta(document_id)
+    if not meta:
+        raise HTTPException(status_code=404, detail="File not found.")
+    target_path = _local_file(document_id, meta.get("original_filename"))
+    if not target_path:
+        raise HTTPException(status_code=404, detail="File not found.")
 
-    suffix = target_path.suffix.lower()
-    media_type = MEDIA_TYPES.get(suffix, "application/octet-stream")
-
-    # Use inline Content-Disposition so browsers can preview PDFs inside an iframe/embed
-    headers = {
-        "Content-Disposition": f'inline; filename="{original_display_name}"'
-    }
-
+    display_name = (meta.get("original_filename") or target_path.name).replace('"', "")
     return FileResponse(
         path=target_path,
-        media_type=media_type,
-        headers=headers,
+        media_type=MEDIA_TYPES.get(target_path.suffix.lower(), "application/octet-stream"),
+        headers={"Content-Disposition": f'inline; filename="{display_name}"'},
     )
 
 
@@ -617,8 +589,10 @@ async def reset_workspace() -> dict:
             raise HTTPException(status_code=500, detail="Could not clear the vector index. Nothing else was deleted.")
 
     removed = await run_in_threadpool(clear_all_documents)
+    user = current_user_id()
     with _PAGE_CACHE_LOCK:
-        _PAGE_CACHE.clear()
+        for key in [k for k in _PAGE_CACHE if k[0] == user]:
+            del _PAGE_CACHE[key]
     return {
         "message": "Workspace reset",
         "vectors_cleared": vectors_cleared,
@@ -640,27 +614,20 @@ async def delete_document(document_id: str) -> dict:
 
     try:
         # 1. Purge Pinecone vectors
-        deleted_vectors = await run_in_threadpool(
-            delete_vectors_by_document_id,
-            document_id,
+        deleted_vectors = 0
+        if is_pinecone_configured():
+            deleted_vectors = await run_in_threadpool(delete_vectors_by_document_id, document_id)
+
+        # 2. Delete the stored file (local copy and permanent copy)
+        meta = get_document_meta(document_id)
+        file_deleted = await run_in_threadpool(
+            file_store.delete_file, document_id, meta.get("original_filename") if meta else None
         )
-
-        # 2. Delete physical file
-        upload_folder = Path(UPLOAD_DIR).resolve()
-        file_path = _stored_path_for_document(document_id).resolve()
-        file_deleted = False
-
-        if file_path.exists():
-            if not file_path.is_relative_to(upload_folder):
-                raise HTTPException(status_code=400, detail="Invalid document path.")
-            if file_path.is_file():
-                file_path.unlink()
-                file_deleted = True
 
         # 3. Clean up metadata store
         meta_deleted = delete_document_meta(document_id)
         with _PAGE_CACHE_LOCK:
-            _PAGE_CACHE.pop(document_id, None)
+            _PAGE_CACHE.pop((current_user_id(), document_id), None)
 
         if deleted_vectors == 0 and not file_deleted and not meta_deleted:
             raise HTTPException(

@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 from pinecone import Pinecone
 
+from backend.auth import pinecone_namespace
 from backend.config import PINECONE_INDEX_NAME, get_pinecone_api_key
 
 load_dotenv()
@@ -68,7 +69,7 @@ def list_vector_ids_for_document(document_id: str) -> List[str]:
     collected: List[str] = []
 
     try:
-        for page in index.list(prefix=prefix):
+        for page in index.list(prefix=prefix, namespace=pinecone_namespace()):
             # Pinecone SDK v5+ / v10 can return page as list of strings or page.vectors
             if hasattr(page, "vectors") and page.vectors:
                 for item in page.vectors:
@@ -91,7 +92,7 @@ def document_exists(document_id: str) -> bool:
         index = get_pinecone_index()
         prefix = _chunk_id_prefix(document_id)
 
-        for page in index.list(prefix=prefix, limit=1):
+        for page in index.list(prefix=prefix, limit=1, namespace=pinecone_namespace()):
             if hasattr(page, "vectors") and page.vectors:
                 return True
             if isinstance(page, list) and len(page) > 0:
@@ -109,7 +110,7 @@ def delete_all_vectors() -> bool:
     """Remove every vector in the index (used by the "Reset workspace" action)."""
     index = get_pinecone_index()
     try:
-        index.delete(delete_all=True)
+        index.delete(delete_all=True, namespace=pinecone_namespace())
     except Exception as e:
         # Serverless indexes answer 404 "namespace not found" when already empty.
         message = str(e).lower()
@@ -125,7 +126,7 @@ def delete_vectors_by_document_id(document_id: str) -> int:
         # Also attempt metadata filter delete as fallback if supported
         try:
             index = get_pinecone_index()
-            index.delete(filter={"document_id": {"$eq": document_id}})
+            index.delete(filter={"document_id": {"$eq": document_id}}, namespace=pinecone_namespace())
         except Exception:
             pass
         return 0
@@ -134,7 +135,7 @@ def delete_vectors_by_document_id(document_id: str) -> int:
     batch_size = 500
     for start in range(0, len(vector_ids), batch_size):
         batch = vector_ids[start:start + batch_size]
-        index.delete(ids=batch)
+        index.delete(ids=batch, namespace=pinecone_namespace())
 
     return len(vector_ids)
 
@@ -167,7 +168,7 @@ def store_chunks(chunks: List[Any], embeddings: List[List[float]], batch_size: i
     # Upload in batches
     for start in range(0, len(vectors), batch_size):
         batch = vectors[start:start + batch_size]
-        index.upsert(vectors=batch)
+        index.upsert(vectors=batch, namespace=pinecone_namespace())
 
     print(f"Successfully stored {len(vectors)} chunks in Pinecone.")
     return len(vectors)
@@ -179,5 +180,6 @@ def search_chunks(query_embedding: List[float], top_k: int = 4, metadata_filter:
         vector=query_embedding,
         top_k=top_k,
         include_metadata=True,
-        filter=metadata_filter
+        filter=metadata_filter,
+        namespace=pinecone_namespace(),
     )

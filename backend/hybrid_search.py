@@ -1,5 +1,6 @@
 import re
 from typing import Any, Dict, List, Optional
+from backend.auth import pinecone_namespace
 from backend.config import TOP_K_RESULTS
 from backend.document_store import registered_document_ids
 from backend.embeddings import get_embeddings
@@ -78,6 +79,7 @@ def retrieve_documents(
             top_k=candidate_k,
             include_metadata=True,
             filter=effective_filter,
+            namespace=pinecone_namespace(),
         )
 
         matches = (

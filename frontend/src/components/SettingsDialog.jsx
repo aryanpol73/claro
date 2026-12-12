@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { IconAlert, IconCheckCircle, IconX } from "./Icons";
+import { apiFetch } from "../auth";
 
 function ServiceRow({ name, detail, ok }) {
   return (
@@ -66,7 +67,7 @@ export function SettingsDialog({
     setSaving(true);
     setMessage(null);
     try {
-      const res = await fetch(`${apiBase}/config/keys`, {
+      const res = await apiFetch(`${apiBase}/config/keys`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

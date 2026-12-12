@@ -263,7 +263,7 @@ def test_docx_sections_follow_headings(tmp_path):
 
 def test_upload_accepts_txt_and_serves_its_sections(tmp_path):
     client = TestClient(app)
-    with patch("backend.api.UPLOAD_DIR", tmp_path), \
+    with patch("backend.file_store.UPLOAD_DIR", tmp_path), \
          patch("backend.document_store.UPLOAD_DIR", tmp_path), \
          patch("backend.document_store.METADATA_FILE", tmp_path / "documents_metadata.json"), \
          patch("backend.api.is_pinecone_configured", return_value=False):
