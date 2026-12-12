@@ -11,8 +11,9 @@ import {
   IconCopy,
   IconDownload,
   IconList,
-  IconMenu,
+  BrandMark,
   IconPanelRight,
+  IconPlus,
   IconUpload,
 } from "./Icons";
 import { MarkdownAnswer } from "./MarkdownAnswer";
@@ -366,7 +367,7 @@ export function ChatView({
   active,
   panelOpen,
   onTogglePanel,
-  onOpenRail,
+  onNewChat,
   onUpload,
   isUploading,
   onExport,
@@ -374,6 +375,7 @@ export function ChatView({
   const endRef = useRef(null);
 
   useEffect(() => {
+    if (!messages.length && !isAsking) return;
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, isAsking, liveSteps.length]);
 
@@ -384,15 +386,18 @@ export function ChatView({
     <main className="chat">
       <header className="chat-header">
         <div className="chat-title">
-          <button className="icon-btn only-mobile" aria-label="Open documents" onClick={onOpenRail}>
-            <IconMenu size={20} />
-          </button>
+          <BrandMark className="only-mobile" />
           <h1 title={title}>{title.length > 60 ? `${title.slice(0, 57)}…` : title}</h1>
           {messages.length > 0 && (
             <span className="hide-mobile">{messages.length} question{messages.length === 1 ? "" : "s"}</span>
           )}
         </div>
         <div className="chat-actions">
+          {messages.length > 0 && onNewChat && (
+            <button className="icon-btn is-bordered only-mobile" aria-label="New chat" onClick={onNewChat}>
+              <IconPlus size={18} />
+            </button>
+          )}
           {messages.length > 0 && (
             <button className="btn btn-secondary btn-sm hide-mobile" onClick={onExport}>
               <IconDownload size={15} />Export

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
-import { DocumentRail, IconRail } from "./components/DocumentRail";
+import { BottomNav, DocumentRail, IconRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourcePanel } from "./components/SourcePanel";
 import { apiFetch, signOut } from "./auth";
@@ -486,6 +486,18 @@ export default function App({ user = null }) {
         apiBase={API_BASE}
       />
 
+      <BottomNav
+        view={view}
+        onOpenView={openView}
+        documents={documents}
+        railOpen={railOpen}
+        onToggleRail={() => {
+          setPanel((p) => ({ ...p, open: false }));
+          setRailOpen((open) => !open);
+        }}
+        onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
+      />
+
       {view === "coverage" ? (
         <CoverageView {...studyProps} />
       ) : view === "map" ? (
@@ -508,6 +520,7 @@ export default function App({ user = null }) {
         panelOpen={showPanel}
         onTogglePanel={togglePanel}
         onOpenRail={() => setRailOpen(true)}
+        onNewChat={handleNewChat}
         onUpload={handleUpload}
         isUploading={isUploading}
         onExport={() => exportChat(messages)}

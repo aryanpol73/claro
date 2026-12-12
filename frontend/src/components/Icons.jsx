@@ -1,4 +1,5 @@
 import React from "react";
+import logo from "../assets/claro-logo-sm.png";
 
 /*
  * Stroke icons. Every icon forwards style, className and other props to the <svg>,
@@ -62,7 +63,7 @@ export const IconMap = (p) => (
 );
 export const IconSidebar = (p) => <Icon {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></Icon>;
 
-/** Claro's mark: a gilt "C" in a thin ring. Decorative; the visible name sits beside it. */
+/** Claro's logo, the same art as the app icon. Decorative; the visible name sits beside it. */
 export function BrandMark({ className = "" }) {
-  return <span className={`brand-mark ${className}`} aria-hidden="true">C</span>;
+  return <img className={`brand-mark ${className}`} src={logo} alt="" aria-hidden="true" />;
 }
