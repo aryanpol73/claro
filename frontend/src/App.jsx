@@ -28,6 +28,31 @@ const RETRY_DELAYS_MS = [2000, 3000, 5000];
 const SLOW_AFTER_MS = 4000;
 const GIVE_UP_AFTER_MS = 3 * 60 * 1000;
 
+// An upload whose connection drops (the free server restarting, or the host's edge
+// turning the request away) is sent again once the server answers. This is safe:
+// the server recognises a file it already has and does not index it twice.
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_RETRY_STATUSES = [429, 502, 503, 504];
+const SERVER_WAIT_MS = 90 * 1000;
+const SERVER_POLL_MS = 3000;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait until the health check answers, up to SERVER_WAIT_MS. Returns whether it did. */
+async function waitForServer() {
+  const deadline = Date.now() + SERVER_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const res = await apiFetch(`${API_BASE}/health`);
+      if (res.ok) return true;
+    } catch {
+      // still unreachable
+    }
+    await sleep(SERVER_POLL_MS);
+  }
+  return false;
+}
+
 /** Read a server-sent-events response, calling onEvent(type, data) for each event. */
 async function readEventStream(response, onEvent) {
   const reader = response.body.getReader();
@@ -231,22 +256,39 @@ export default function App({ user = null }) {
     let added = 0;
     let duplicates = 0;
     for (const file of accepted) {
-      const form = new FormData();
-      form.append("file", file);
-      try {
-        const res = await apiFetch(`${API_BASE}/upload`, { method: "POST", body: form });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.document_id) {
-          showToast(`${file.name}: ${data?.detail || `upload failed (HTTP ${res.status})`}`, "error");
-        } else if (data.status === "failed") {
-          showToast(`${file.name}: no readable text found.`, "error");
-        } else if (data.skipped) {
-          duplicates += 1;
-        } else {
-          added += 1;
+      let outcome = null;
+      for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+        if (attempt > 1) {
+          showToast(`Connection dropped. Retrying ${file.name}…`);
+          await sleep(2000);
+          if (!(await waitForServer())) break;
         }
-      } catch {
-        showToast(`${file.name}: cannot reach the server.`, "error");
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const res = await apiFetch(`${API_BASE}/upload`, { method: "POST", body: form });
+          if (UPLOAD_RETRY_STATUSES.includes(res.status)) continue;
+          outcome = { res, data: await res.json().catch(() => null), retried: attempt > 1 };
+          break;
+        } catch {
+          // The connection dropped before a reply came back; try again.
+        }
+      }
+
+      if (!outcome) {
+        showToast(`${file.name}: the connection to the server dropped. Try uploading it again.`, "error");
+        continue;
+      }
+      const { res, data, retried } = outcome;
+      if (!res.ok || !data?.document_id) {
+        showToast(`${file.name}: ${data?.detail || `upload failed (HTTP ${res.status})`}`, "error");
+      } else if (data.status === "failed") {
+        showToast(`${file.name}: no readable text found.`, "error");
+      } else if (data.skipped && !retried) {
+        duplicates += 1;
+      } else {
+        // A retry that finds the file already indexed means the dropped attempt finished.
+        added += 1;
       }
     }
     setIsUploading(false);
