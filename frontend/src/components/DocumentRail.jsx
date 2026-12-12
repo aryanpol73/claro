@@ -86,6 +86,8 @@ export function DocumentRail({
   view,
   onOpenView,
   systemStatus,
+  connection = "online",
+  onRetryConnection,
   onOpenSettings,
   onClose,
   apiBase,
@@ -94,7 +96,12 @@ export function DocumentRail({
   const [dragging, setDragging] = useState(false);
 
   const connected = systemStatus?.llm_configured && systemStatus?.pinecone_configured;
-  const statusText = !systemStatus
+  const offline = connection === "offline";
+  const statusText = offline
+    ? "Can't reach the server"
+    : connection === "waking"
+    ? "Waking up server…"
+    : !systemStatus
     ? "Connecting to server…"
     : connected
     ? `Connected · ${systemStatus.llm_model || "LLM"}`
@@ -200,9 +207,16 @@ export function DocumentRail({
       )}
 
       <div className="rail-footer" style={{ marginTop: documents.length === 0 && !user ? "auto" : 0 }}>
-        <span className="status" role="status">
-          <span className={`status-dot${!systemStatus ? " is-warn" : connected ? "" : " is-off"}`} />
+        <span
+          className="status"
+          role="status"
+          title={connection === "waking" ? "The server sleeps when nobody has used it for a while. It takes up to a minute to start." : undefined}
+        >
+          <span className={`status-dot${offline ? " is-off" : !systemStatus ? " is-warn" : connected ? "" : " is-off"}`} />
           <span>{statusText}</span>
+          {offline && onRetryConnection && (
+            <button className="link-btn" onClick={onRetryConnection}>Retry</button>
+          )}
         </span>
         <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
           <IconSettings size={17} />
