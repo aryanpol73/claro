@@ -1,11 +1,38 @@
 import React, { useRef, useState } from "react";
-import logo from "../assets/claro-logo-sm.png";
 import { fileKind, locationNoun } from "../citations";
 import { useDismiss } from "../useDismiss";
-import { IconCheckCircle, IconList, IconMore, IconPlus, IconSettings, IconX } from "./Icons";
+import {
+  BrandMark,
+  IconChat,
+  IconCheckCircle,
+  IconFile,
+  IconMap,
+  IconMore,
+  IconPlus,
+  IconSettings,
+  IconSidebar,
+  IconX,
+} from "./Icons";
 import { openFile } from "../auth";
 
 const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
+
+/** One plain-language line for the server connection, and the dot colour that goes with it. */
+function connectionState(systemStatus, connection) {
+  const connected = systemStatus?.llm_configured && systemStatus?.pinecone_configured;
+  const offline = connection === "offline";
+  const text = offline
+    ? "Can't reach the server"
+    : connection === "waking"
+    ? "Waking up server…"
+    : !systemStatus
+    ? "Connecting to server…"
+    : connected
+    ? `Connected · ${systemStatus.llm_model || "LLM"}`
+    : "Setup needed";
+  const dot = offline ? " is-off" : !systemStatus ? " is-warn" : connected ? "" : " is-off";
+  return { text, dot, offline };
+}
 
 function docStatus(doc) {
   if (doc.status === "failed") return { text: "Could not read this file", tone: "is-error" };
@@ -90,22 +117,13 @@ export function DocumentRail({
   onRetryConnection,
   onOpenSettings,
   onClose,
+  collapsed,
+  onToggleCollapsed,
   apiBase,
 }) {
   const fileInput = useRef(null);
   const [dragging, setDragging] = useState(false);
-
-  const connected = systemStatus?.llm_configured && systemStatus?.pinecone_configured;
-  const offline = connection === "offline";
-  const statusText = offline
-    ? "Can't reach the server"
-    : connection === "waking"
-    ? "Waking up server…"
-    : !systemStatus
-    ? "Connecting to server…"
-    : connected
-    ? `Connected · ${systemStatus.llm_model || "LLM"}`
-    : "Setup needed";
+  const { text: statusText, dot: statusDot, offline } = connectionState(systemStatus, connection);
 
   function handleDrop(e) {
     e.preventDefault();
@@ -122,7 +140,15 @@ export function DocumentRail({
       onDrop={handleDrop}
     >
       <div className="rail-brand">
-        <span className="brand"><img src={logo} alt="" />Claro</span>
+        <span className="brand"><BrandMark />Claro</span>
+        <button
+          className="icon-btn rail-collapse"
+          aria-label={collapsed ? "Keep the sidebar open" : "Collapse the sidebar (Ctrl+B)"}
+          title={collapsed ? "Keep the sidebar open" : "Collapse the sidebar (Ctrl+B)"}
+          onClick={onToggleCollapsed}
+        >
+          <IconSidebar size={18} />
+        </button>
         <button className="icon-btn only-mobile" aria-label="Close documents" onClick={onClose}>
           <IconX />
         </button>
@@ -136,11 +162,14 @@ export function DocumentRail({
 
       <nav className="rail-tools" aria-label="Study tools">
         <span className="rail-tools-head">Study tools</span>
+        <button className={`rail-tool${view === "chat" ? " is-active" : ""}`} aria-current={view === "chat" ? "page" : undefined} onClick={() => onOpenView("chat")}>
+          <IconChat size={15} />Chat
+        </button>
         <button className={`rail-tool${view === "coverage" ? " is-active" : ""}`} aria-current={view === "coverage" ? "page" : undefined} onClick={() => onOpenView("coverage")}>
           <IconCheckCircle size={15} />Syllabus coverage
         </button>
         <button className={`rail-tool${view === "map" ? " is-active" : ""}`} aria-current={view === "map" ? "page" : undefined} onClick={() => onOpenView("map")}>
-          <IconList size={15} />Concept map
+          <IconMap size={15} />Concept map
         </button>
       </nav>
 
@@ -212,7 +241,7 @@ export function DocumentRail({
           role="status"
           title={connection === "waking" ? "The server sleeps when nobody has used it for a while. It takes up to a minute to start." : undefined}
         >
-          <span className={`status-dot${offline ? " is-off" : !systemStatus ? " is-warn" : connected ? "" : " is-off"}`} />
+          <span className={`status-dot${statusDot}`} />
           <span>{statusText}</span>
           {offline && onRetryConnection && (
             <button className="link-btn" onClick={onRetryConnection}>Retry</button>
@@ -223,5 +252,80 @@ export function DocumentRail({
         </button>
       </div>
     </aside>
+  );
+}
+
+/**
+ * The collapsed sidebar: one column of labelled icons. Documents and the account
+ * open the full sidebar over the chat; Ctrl+B or the last icon pins it open.
+ */
+export function IconRail({
+  documents,
+  view,
+  onOpenView,
+  onNewChat,
+  onOpenRail,
+  onOpenSettings,
+  onExpand,
+  user,
+  systemStatus,
+  connection = "online",
+}) {
+  const { text: statusText, dot: statusDot } = connectionState(systemStatus, connection);
+  const tools = [
+    { id: "chat", label: "Chat", Icon: IconChat },
+    { id: "coverage", label: "Syllabus coverage", Icon: IconCheckCircle },
+    { id: "map", label: "Concept map", Icon: IconMap },
+  ];
+
+  return (
+    <nav className="icon-rail" aria-label="Sidebar">
+      <BrandMark />
+      <button className="rail-icon is-bordered" aria-label="New chat" data-tip="New chat" onClick={onNewChat}>
+        <IconPlus size={18} />
+      </button>
+      <span className="icon-rail-sep" />
+      {tools.map(({ id, label, Icon }) => (
+        <button
+          key={id}
+          className="rail-icon"
+          aria-label={label}
+          data-tip={label}
+          aria-current={view === id ? "page" : undefined}
+          onClick={() => onOpenView(id)}
+        >
+          <Icon size={19} />
+        </button>
+      ))}
+      <button
+        className="rail-icon"
+        aria-label={`Documents, ${documents.length}`}
+        data-tip="Documents"
+        aria-haspopup="dialog"
+        onClick={onOpenRail}
+      >
+        <IconFile size={19} />
+        {documents.length > 0 && <span className="rail-icon-count" aria-hidden="true">{documents.length}</span>}
+      </button>
+
+      <span className="icon-rail-spacer" />
+
+      <span className={`status-dot${statusDot}`} role="status" title={statusText}>
+        <span className="sr-only">{statusText}</span>
+      </span>
+      <button className="rail-icon" aria-label="Settings" data-tip="Settings" onClick={onOpenSettings}>
+        <IconSettings size={19} />
+      </button>
+      {user && (
+        <button className="rail-icon" aria-label={`Account: ${user.name}`} data-tip={user.name} onClick={onOpenRail}>
+          {user.avatar
+            ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" />
+            : <span className="rail-avatar">{(user.name || "?").slice(0, 1).toUpperCase()}</span>}
+        </button>
+      )}
+      <button className="rail-icon" aria-label="Expand the sidebar (Ctrl+B)" data-tip="Expand sidebar" onClick={onExpand}>
+        <IconSidebar size={19} />
+      </button>
+    </nav>
   );
 }

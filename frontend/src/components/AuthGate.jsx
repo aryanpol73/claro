@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import logo from "../assets/claro-logo-sm.png";
+import { BrandMark } from "./Icons";
 import { authEnabled, endLocalSession, onSignedOut, signInWithGoogle, supabase } from "../auth";
 
 function GoogleMark() {
@@ -30,7 +30,7 @@ function SignIn({ error }) {
   return (
     <main className="signin">
       <div className="signin-card">
-        <span className="brand signin-brand"><img src={logo} alt="" />Claro</span>
+        <span className="brand signin-brand"><BrandMark />Claro</span>
         <h1>Answers from your own notes, with the page to prove it</h1>
         <p>Sign in to keep your documents, and everything Claro builds from them, private to your account and saved between visits.</p>
         <button className="btn btn-google" onClick={start} disabled={busy}>

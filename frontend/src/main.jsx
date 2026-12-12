@@ -7,6 +7,9 @@ import { registerServiceWorker } from './registerServiceWorker'
 
 registerServiceWorker()
 
+// Apply the saved theme before the first paint, so the sign-in screen matches it too.
+document.documentElement.setAttribute('data-theme', localStorage.getItem('claro_theme') || 'light')
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <AuthGate>{(user) => <App user={user} />}</AuthGate>
