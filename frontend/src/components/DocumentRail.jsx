@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import logo from "../assets/claro-logo-sm.png";
 import { fileKind, locationNoun } from "../citations";
 import { useDismiss } from "../useDismiss";
-import { IconMore, IconPlus, IconSettings, IconX } from "./Icons";
+import { IconCheckCircle, IconList, IconMore, IconPlus, IconSettings, IconX } from "./Icons";
 
 const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
 
@@ -83,6 +83,8 @@ export function DocumentRail({
   onDelete,
   onSummarize,
   onNewChat,
+  view,
+  onOpenView,
   systemStatus,
   onOpenSettings,
   onClose,
@@ -124,6 +126,16 @@ export function DocumentRail({
           <IconPlus />New chat
         </button>
       </div>
+
+      <nav className="rail-tools" aria-label="Study tools">
+        <span className="rail-tools-head">Study tools</span>
+        <button className={`rail-tool${view === "coverage" ? " is-active" : ""}`} aria-current={view === "coverage" ? "page" : undefined} onClick={() => onOpenView("coverage")}>
+          <IconCheckCircle size={15} />Syllabus coverage
+        </button>
+        <button className={`rail-tool${view === "map" ? " is-active" : ""}`} aria-current={view === "map" ? "page" : undefined} onClick={() => onOpenView("map")}>
+          <IconList size={15} />Concept map
+        </button>
+      </nav>
 
       <div className="rail-section-head">
         <span>Documents · {documents.length}</span>

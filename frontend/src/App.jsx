@@ -3,6 +3,8 @@ import { ChatView } from "./components/ChatView";
 import { DocumentRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourcePanel } from "./components/SourcePanel";
+import { CoverageView } from "./components/CoverageView";
+import { ConceptMapView } from "./components/ConceptMapView";
 import { getApiBase } from "./config";
 import { locationLabel } from "./citations";
 import { isStandalone, promptPwaInstall, subscribeInstallable } from "./registerServiceWorker";
@@ -69,6 +71,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installable, setInstallable] = useState(false);
   const [toast, setToast] = useState(null);
+  const [view, setView] = useState("chat");
+  const [studySources, setStudySources] = useState(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -327,6 +331,7 @@ export default function App() {
   }
 
   function handleNewChat() {
+    setView("chat");
     setMessages([]);
     setPanel((p) => ({ ...p, open: false, messageIndex: null }));
     setRailOpen(false);
@@ -347,7 +352,26 @@ export default function App() {
     });
   }
 
-  const panelMessage = panel.messageIndex != null ? messages[panel.messageIndex] : null;
+  function openStudySources(citations, citationIndex = 1) {
+    setStudySources({ citations, steps: [] });
+    setPanel({ open: true, messageIndex: null, citationIndex, tab: "sources" });
+  }
+
+  function openView(next) {
+    setView(next);
+    setRailOpen(false);
+    setPanel((p) => ({ ...p, open: false }));
+  }
+
+  const studyProps = {
+    documents,
+    apiBase: API_BASE,
+    onOpenSources: openStudySources,
+    onOpenRail: () => setRailOpen(true),
+    onExit: () => openView("chat"),
+  };
+
+  const panelMessage = view !== "chat" ? studySources : panel.messageIndex != null ? messages[panel.messageIndex] : null;
   const showPanel = panel.open && Boolean(panelMessage);
   const active = { messageIndex: showPanel ? panel.messageIndex : null, citationIndex: panel.citationIndex };
 
@@ -362,12 +386,19 @@ export default function App() {
         onDelete={handleDelete}
         onSummarize={handleSummarize}
         onNewChat={handleNewChat}
+        view={view}
+        onOpenView={openView}
         systemStatus={systemStatus}
         onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
         onClose={() => setRailOpen(false)}
         apiBase={API_BASE}
       />
 
+      {view === "coverage" ? (
+        <CoverageView {...studyProps} />
+      ) : view === "map" ? (
+        <ConceptMapView {...studyProps} scopeId={scopeId} onScope={setScopeId} />
+      ) : (
       <ChatView
         documents={documents}
         messages={messages}
@@ -389,6 +420,7 @@ export default function App() {
         isUploading={isUploading}
         onExport={() => exportChat(messages)}
       />
+      )}
 
       {showPanel && (
         <SourcePanel
