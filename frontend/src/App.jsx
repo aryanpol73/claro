@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ChatView } from "./components/ChatView";
-import { DocumentRail } from "./components/DocumentRail";
+import { DocumentRail, IconRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourcePanel } from "./components/SourcePanel";
 import { apiFetch, signOut } from "./auth";
@@ -14,6 +14,13 @@ const API_BASE = getApiBase();
 const SUPPORTED = [".pdf", ".docx", ".pptx", ".txt", ".md"];
 const MEMORY_TURNS = 4;
 const WIDE = "(min-width: 1200px)";
+const PANEL_MIN = 340;
+const PANEL_DEFAULT = 440;
+
+function readNumber(key, fallback) {
+  const n = Number(localStorage.getItem(key));
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
 
 // The free Render server sleeps when idle and can take a minute to start again.
 // Keep trying the health check until it answers, then give up after a few minutes.
@@ -64,7 +71,10 @@ function exportChat(messages) {
 }
 
 export default function App({ user = null }) {
-  const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "dark");
+  const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "light");
+  // The sidebar starts as a column of icons; Ctrl+B pins the full sidebar open.
+  const [railCollapsed, setRailCollapsed] = useState(() => localStorage.getItem("claro_rail") !== "expanded");
+  const [panelWidth, setPanelWidth] = useState(() => readNumber("claro_panel_w", PANEL_DEFAULT));
   const [systemStatus, setSystemStatus] = useState(null);
   // "connecting" -> "waking" (slow or failing, still retrying) -> "online" or "offline" (gave up).
   const [connection, setConnection] = useState("connecting");
@@ -88,6 +98,31 @@ export default function App({ user = null }) {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("claro_theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("claro_rail", railCollapsed ? "collapsed" : "expanded");
+  }, [railCollapsed]);
+
+  useEffect(() => {
+    localStorage.setItem("claro_panel_w", String(Math.round(panelWidth)));
+  }, [panelWidth]);
+
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((c) => !c);
+    setRailOpen(false);
+  }, []);
+
+  // Ctrl+B (Cmd+B on a Mac) collapses or expands the sidebar, as in most editors.
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleRail();
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [toggleRail]);
 
   useEffect(() => subscribeInstallable((can) => setInstallable(can && !isStandalone())), []);
 
@@ -412,7 +447,22 @@ export default function App({ user = null }) {
   const active = { messageIndex: showPanel ? panel.messageIndex : null, citationIndex: panel.citationIndex };
 
   return (
-    <div className={`app${railOpen ? " has-rail" : ""}${showPanel ? " has-panel" : ""}`}>
+    <div
+      className={`app${railCollapsed ? " is-collapsed" : ""}${railOpen ? " has-rail" : ""}${showPanel ? " has-panel" : ""}`}
+      style={{ "--panel-w": `${panelWidth}px` }}
+    >
+      <IconRail
+        documents={documents}
+        view={view}
+        onOpenView={openView}
+        onNewChat={handleNewChat}
+        onOpenRail={() => setRailOpen(true)}
+        onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
+        onExpand={toggleRail}
+        user={user}
+        systemStatus={systemStatus}
+        connection={connection}
+      />
       <DocumentRail
         documents={documents}
         scopeId={scopeId}
@@ -431,6 +481,8 @@ export default function App({ user = null }) {
         onRetryConnection={retryConnection}
         onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
         onClose={() => setRailOpen(false)}
+        collapsed={railCollapsed}
+        onToggleCollapsed={toggleRail}
         apiBase={API_BASE}
       />
 
@@ -472,6 +524,9 @@ export default function App({ user = null }) {
           onClose={() => setPanel((p) => ({ ...p, open: false }))}
           apiBase={API_BASE}
           documents={documents}
+          width={panelWidth}
+          minWidth={PANEL_MIN}
+          onResize={setPanelWidth}
         />
       )}
 

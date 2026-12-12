@@ -100,7 +100,54 @@ function SourceViewer({ citation, apiBase, isPdf }) {
   );
 }
 
-export function SourcePanel({ message, citationIndex, tab, onTab, onSelectCitation, onClose, apiBase, documents }) {
+const maxPanelWidth = () => Math.max(360, Math.min(760, window.innerWidth * 0.6));
+
+/** The panel's left edge: drag it, or focus it and use the arrow keys, to change the width. */
+function ResizeHandle({ width, minWidth, onResize }) {
+  const [dragging, setDragging] = useState(false);
+  const clamp = (w) => Math.round(Math.min(maxPanelWidth(), Math.max(minWidth, w)));
+
+  function onPointerDown(e) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  }
+
+  function onPointerMove(e) {
+    if (dragging) onResize(clamp(window.innerWidth - e.clientX));
+  }
+
+  function onKeyDown(e) {
+    const step = e.shiftKey ? 80 : 24;
+    if (e.key === "ArrowLeft") onResize(clamp(width + step));
+    else if (e.key === "ArrowRight") onResize(clamp(width - step));
+    else if (e.key === "Home") onResize(clamp(minWidth));
+    else if (e.key === "End") onResize(clamp(maxPanelWidth()));
+    else return;
+    e.preventDefault();
+  }
+
+  return (
+    <div
+      className={`panel-resize${dragging ? " is-dragging" : ""}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the sources panel"
+      aria-valuemin={minWidth}
+      aria-valuemax={Math.round(maxPanelWidth())}
+      aria-valuenow={Math.round(width)}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={() => setDragging(false)}
+      onPointerCancel={() => setDragging(false)}
+      onKeyDown={onKeyDown}
+    />
+  );
+}
+
+export function SourcePanel({ message, citationIndex, tab, onTab, onSelectCitation, onClose, apiBase, documents, width, minWidth = 340, onResize }) {
   const citations = message?.citations || [];
   const steps = message?.steps || [];
   const active = citations[(citationIndex || 1) - 1];
@@ -109,6 +156,7 @@ export function SourcePanel({ message, citationIndex, tab, onTab, onSelectCitati
 
   return (
     <aside className="panel" aria-label="Sources and steps">
+      {onResize && <ResizeHandle width={width} minWidth={minWidth} onResize={onResize} />}
       <div className="panel-header">
         <div className="tabs" role="tablist">
           <button role="tab" className="tab" aria-selected={tab === "sources"} onClick={() => onTab("sources")}>

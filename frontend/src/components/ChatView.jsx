@@ -123,15 +123,37 @@ function Answer({ msg, index, active, onOpenCitation, onOpenSteps }) {
   );
 }
 
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning." : hour < 17 ? "Good afternoon." : "Good evening.";
+}
+
+function WelcomeHead({ title, children }) {
+  return (
+    <div className="welcome-head">
+      <span className="welcome-greeting">{greeting()}</span>
+      <h2>{title}</h2>
+      <span className="welcome-fleuron" aria-hidden="true">❦</span>
+      <p>{children}</p>
+    </div>
+  );
+}
+
+const STEPS = [
+  ["I", "Upload", "Each file is split into passages and indexed with its page numbers."],
+  ["II", "Ask", "Ask anything, then follow up. Claro remembers the conversation."],
+  ["III", "Verify", "Click any citation to open the exact page, highlighted."],
+];
+
 function FirstRun({ onUpload, isUploading }) {
   const input = useRef(null);
   const [dragging, setDragging] = useState(false);
   return (
-    <div className="welcome">
-      <div className="welcome-head">
-        <h2>Ask questions about your course material</h2>
-        <p>Claro answers only from the files you upload and cites the page behind every claim. If the answer is not in your files, it says so.</p>
-      </div>
+    <div className="welcome is-split">
+      <WelcomeHead title="What shall we study?">
+        Claro answers only from the files you upload and cites the page behind every claim. If the answer is not in your files, it says so.
+      </WelcomeHead>
+      <div className="welcome-split">
       <div
         className={`upload-hero${dragging ? " is-dragging" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
@@ -161,10 +183,15 @@ function FirstRun({ onUpload, isUploading }) {
           }}
         />
       </div>
-      <div className="steps-grid">
-        <div className="step-card"><strong>1 · Upload</strong><p>Each file is split into passages and indexed with its page numbers.</p></div>
-        <div className="step-card"><strong>2 · Ask</strong><p>Ask anything, then follow up. Claro remembers the conversation.</p></div>
-        <div className="step-card"><strong>3 · Check</strong><p>Click any citation to open the exact page, highlighted.</p></div>
+      <ol className="steps-stack" aria-label="How Claro works" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        {STEPS.map(([num, name, text]) => (
+          <li key={num} className="step-card">
+            <span className="step-num" aria-hidden="true">{num}</span>
+            <strong>{name}</strong>
+            <p>{text}</p>
+          </li>
+        ))}
+      </ol>
       </div>
     </div>
   );
@@ -179,10 +206,9 @@ function Welcome({ documents, onAsk, onSummarize }) {
   ];
   return (
     <div className="welcome">
-      <div className="welcome-head">
-        <h2>Ask about your documents</h2>
-        <p>Every answer cites the exact page. Pick a file on the left to search only that file.</p>
-      </div>
+      <WelcomeHead title="What shall we study?">
+        Every answer cites the exact page. Choose a file in Documents to search only that file.
+      </WelcomeHead>
       <div className="suggestions">
         {suggestions.map((s) => (
           <button key={s} className="suggestion" onClick={() => onAsk(s)}>{s}</button>
