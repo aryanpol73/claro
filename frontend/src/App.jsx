@@ -1,518 +1,441 @@
-import React, { useState, useEffect } from "react";
-import { Header } from "./components/Header";
-import { Sidebar } from "./components/Sidebar";
-import { ChatWorkspace } from "./components/ChatWorkspace";
-import { SynthesisWorkspace } from "./components/SynthesisWorkspace";
-import { DocumentReader } from "./components/DocumentReader";
-import { LibraryView } from "./components/LibraryView";
-import { SetupModal } from "./components/SetupModal";
-import { BottomNav } from "./components/BottomNav";
-import { InstallPromptModal } from "./components/InstallPromptModal";
+import React, { useCallback, useEffect, useState } from "react";
+import { ChatView } from "./components/ChatView";
+import { DocumentRail } from "./components/DocumentRail";
+import { SettingsDialog } from "./components/SettingsDialog";
+import { SourcePanel } from "./components/SourcePanel";
 import { getApiBase } from "./config";
-import { subscribeInstallable, isStandalone } from "./registerServiceWorker";
+import { locationLabel } from "./citations";
+import { isStandalone, promptPwaInstall, subscribeInstallable } from "./registerServiceWorker";
 
 const API_BASE = getApiBase();
+const SUPPORTED = [".pdf", ".docx", ".pptx", ".txt", ".md"];
+const MEMORY_TURNS = 4;
+const WIDE = "(min-width: 1200px)";
 
-function App() {
-  const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "dark");
-  const [activeMode, setActiveMode] = useState(() => {
-    if (typeof window !== "undefined") {
-      const p = new URLSearchParams(window.location.search).get("mode");
-      if (p && ["qa", "synthesis", "reader", "library"].includes(p)) return p;
+/** Read a server-sent-events response, calling onEvent(type, data) for each event. */
+async function readEventStream(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+    let boundary;
+    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      let type = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) type = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (data) onEvent(type, JSON.parse(data));
     }
-    return "qa";
+  }
+}
+
+function exportChat(messages) {
+  const lines = ["# Claro research notes", ""];
+  messages.forEach((m, i) => {
+    lines.push(`## ${i + 1}. ${m.question}`, "", m.answer || "", "");
+    (m.citations || []).forEach((c, j) => {
+      lines.push(`[${j + 1}] ${c.source}${c.page != null ? `, ${locationLabel(c)}` : ""}: "${c.snippet}"`);
+    });
+    lines.push("");
   });
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `claro-notes-${new Date().toISOString().slice(0, 10)}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export default function App() {
+  const [theme, setTheme] = useState(() => localStorage.getItem("claro_theme") || "dark");
   const [systemStatus, setSystemStatus] = useState(null);
   const [documents, setDocuments] = useState([]);
-  const [selectedDocumentId, setSelectedDocumentId] = useState("");
-  const [multiSelectedIds, setMultiSelectedIds] = useState([]);
-
-  // Mobile & PWA States
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
-  const [isInstallable, setIsInstallable] = useState(false);
-
-  // Q&A Chat State
   const [messages, setMessages] = useState([]);
   const [isAsking, setIsAsking] = useState(false);
-
-  // Ingestion State
+  const [pendingQuestion, setPendingQuestion] = useState("");
+  const [liveSteps, setLiveSteps] = useState([]);
   const [isUploading, setIsUploading] = useState(false);
-
-  // Synthesis State
-  const [isSynthesizing, setIsSynthesizing] = useState(false);
-  const [synthesisResult, setSynthesisResult] = useState(null);
-
-  // Reader State
-  const [readerDocId, setReaderDocId] = useState("");
-  const [readerPage, setReaderPage] = useState(1);
-
-  // Setup Modal & Toast
-  const [isSetupOpen, setIsSetupOpen] = useState(false);
+  const [scopeId, setScopeId] = useState("");
+  const [panel, setPanel] = useState({ open: false, messageIndex: null, citationIndex: 1, tab: "sources" });
+  const [railOpen, setRailOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installable, setInstallable] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // Subscribe to PWA installation state
-  useEffect(() => {
-    const unsub = subscribeInstallable((canInstall) => {
-      setIsInstallable(canInstall);
-    });
-    if (isStandalone()) {
-      document.body.classList.add("pwa-standalone");
-    }
-    return () => unsub();
-  }, []);
-
-  // Initialize Theme
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("claro_theme", theme);
   }, [theme]);
 
-  function toggleTheme() {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }
+  useEffect(() => subscribeInstallable((can) => setInstallable(can && !isStandalone())), []);
 
-  function showToast(message, type = "info") {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
-  }
+  const showToast = useCallback((text, tone = "info") => {
+    setToast({ text, tone, id: Date.now() });
+  }, []);
 
-  // Load Status & Documents
-  async function fetchStatus() {
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const fetchStatus = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/health`);
-      if (res.ok) {
-        const data = await res.json();
-        setSystemStatus(data);
-      }
+      if (res.ok) setSystemStatus(await res.json());
     } catch (e) {
-      console.warn("Backend not reachable at", API_BASE, e);
+      console.warn("Backend not reachable", e);
     }
-  }
+  }, []);
 
-  async function fetchDocuments() {
+  const fetchDocuments = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/documents`);
       if (res.ok) {
         const data = await res.json();
-        const docs = data.documents || data.files || [];
-        setDocuments(docs);
-        if (docs.length > 0 && !readerDocId) {
-          setReaderDocId(docs[0].document_id);
-        }
+        setDocuments(data.documents || data.files || []);
       }
     } catch (e) {
-      console.error("Failed to load documents:", e);
+      console.error("Failed to load documents", e);
     }
-  }
-
-  useEffect(() => {
-    let isMounted = true;
-    async function init() {
-      try {
-        const statusRes = await fetch(`${API_BASE}/health`);
-        if (statusRes.ok && isMounted) {
-          const statusData = await statusRes.json();
-          setSystemStatus(statusData);
-        }
-      } catch (err) {
-        console.warn("Backend initialization warning:", err);
-      }
-
-      try {
-        const docsRes = await fetch(`${API_BASE}/documents`);
-        if (docsRes.ok && isMounted) {
-          const docsData = await docsRes.json();
-          const docs = docsData.documents || docsData.files || [];
-          setDocuments(docs);
-          if (docs.length > 0) {
-            setReaderDocId((prev) => prev || docs[0].document_id);
-          }
-        }
-      } catch (err) {
-        console.error("Initial documents load error:", err);
-      }
-    }
-    init();
-    return () => { isMounted = false; };
   }, []);
 
-  const selectedDocObj = documents.find((d) => d.document_id === selectedDocumentId);
-  const selectedDocumentName = selectedDocObj ? (selectedDocObj.original_filename || selectedDocObj.name) : "";
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [statusRes, docsRes] = await Promise.all([fetch(`${API_BASE}/health`), fetch(`${API_BASE}/documents`)]);
+        if (!alive) return;
+        if (statusRes.ok) setSystemStatus(await statusRes.json());
+        if (docsRes.ok) {
+          const data = await docsRes.json();
+          setDocuments(data.documents || data.files || []);
+        }
+      } catch (e) {
+        console.warn("Backend not reachable", e);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
-  // File Upload Handler
-  async function handleUploadFile(file) {
-    if (!file) return;
-
-    const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
-    if (![".pdf", ".docx", ".pptx", ".ppt"].includes(ext)) {
-      showToast("Only PDF, DOCX, and PPTX documents are supported.", "error");
-      return;
+  // Escape closes the drawers when they cover the chat
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key !== "Escape" || settingsOpen) return;
+      if (railOpen) setRailOpen(false);
+      else if (panel.open && !window.matchMedia(WIDE).matches) setPanel((p) => ({ ...p, open: false }));
     }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [railOpen, panel.open, settingsOpen]);
 
-    if (file.size > 50 * 1024 * 1024) {
-      showToast("File size exceeds 50 MB limit.", "error");
-      return;
+  // ---------- Documents ----------
+
+  async function handleUpload(files) {
+    const accepted = [];
+    for (const file of files) {
+      const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      if (ext === ".ppt") showToast(`${file.name}: save it as .pptx in PowerPoint, then upload again.`, "error");
+      else if (!SUPPORTED.includes(ext)) showToast(`${file.name}: only PDF, Word, PowerPoint, text and Markdown files are supported.`, "error");
+      else if (file.size > 50 * 1024 * 1024) showToast(`${file.name} is larger than 50 MB.`, "error");
+      else accepted.push(file);
     }
+    if (!accepted.length) return;
 
     setIsUploading(true);
-    const formData = new FormData();
-    formData.append("file", file);
-
-    const apiBase = getApiBase();
-    try {
-      const res = await fetch(`${apiBase}/upload`, {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json().catch(() => null);
-
-      if (res.ok && data?.document_id) {
-        if (data.status === "failed") {
-          showToast(data.message || "Could not extract readable text from the document.", "error");
-        } else if (data.skipped) {
-          showToast(`Document already indexed (${data.filename})`, "info");
-        } else if (data.needs_indexing) {
-          showToast(`"${data.filename}" saved (${data.document?.total_pages || 0} pages). Configure API keys in Setup to index.`, "info");
-        } else {
-          showToast(`"${data.filename}" indexed successfully (${data.total_pages || 0} pages)!`, "success");
-        }
-        await fetchDocuments();
-        await fetchStatus();
-      } else {
-        const detail = typeof data?.detail === "string" ? data.detail : null;
-        const fallback = res.ok
-          ? "The server returned an unexpected upload response."
-          : `Upload failed (HTTP ${res.status}).`;
-        showToast(detail || fallback, "error");
-      }
-    } catch (e) {
-      console.error("Upload error:", e);
-      const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-      const errorMsg = isOffline
-        ? "Network offline. Please check your internet connection."
-        : "Could not reach the upload server. Please try again.";
-      showToast(errorMsg, "error");
-    } finally {
-      setIsUploading(false);
-    }
-  }
-
-  // Delete Document Handler
-  async function handleDeleteDocument(documentId, filename) {
-    if (!window.confirm(`Are you sure you want to delete "${filename}"? All vectors and physical files will be purged.`)) {
-      return;
-    }
-
-    const apiBase = getApiBase();
-    try {
-      const res = await fetch(`${apiBase}/documents/${documentId}`, {
-        method: "DELETE",
-      });
-
-      let data = {};
+    let added = 0;
+    let duplicates = 0;
+    for (const file of accepted) {
+      const form = new FormData();
+      form.append("file", file);
       try {
-        data = await res.json();
+        const res = await fetch(`${API_BASE}/upload`, { method: "POST", body: form });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.document_id) {
+          showToast(`${file.name}: ${data?.detail || `upload failed (HTTP ${res.status})`}`, "error");
+        } else if (data.status === "failed") {
+          showToast(`${file.name}: no readable text found.`, "error");
+        } else if (data.skipped) {
+          duplicates += 1;
+        } else {
+          added += 1;
+        }
       } catch {
-        data = {};
+        showToast(`${file.name}: cannot reach the server.`, "error");
       }
-
-      if (res.ok) {
-        showToast(`Document "${filename}" deleted.`, "info");
-        if (selectedDocumentId === documentId) setSelectedDocumentId("");
-        setMultiSelectedIds((prev) => prev.filter((id) => id !== documentId));
-        await fetchDocuments();
-        await fetchStatus();
-      } else {
-        showToast(data.detail || "Failed to delete document.", "error");
-      }
-    } catch (e) {
-      console.error("Delete error:", e);
-      showToast("Cannot connect to backend to delete document.", "error");
+    }
+    setIsUploading(false);
+    await fetchDocuments();
+    fetchStatus();
+    if (added || duplicates) {
+      const parts = [];
+      if (added) parts.push(`${added} document${added === 1 ? "" : "s"} added`);
+      if (duplicates) parts.push(`${duplicates} already in your library`);
+      showToast(parts.join(", ") + ".", "success");
     }
   }
 
-  // Ask Question Handler
-  async function handleAskQuestion(question) {
-    if (!question.trim()) return;
+  async function handleDelete(doc) {
+    const name = doc.original_filename || doc.name;
+    if (!window.confirm(`Delete "${name}"? Its file and all its vectors will be removed.`)) return;
+    try {
+      const res = await fetch(`${API_BASE}/documents/${doc.document_id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.detail || "Could not delete the document.", "error");
+        return;
+      }
+      if (scopeId === doc.document_id) setScopeId("");
+      showToast(`Deleted ${name}.`);
+      await fetchDocuments();
+      fetchStatus();
+    } catch {
+      showToast("Cannot reach the server.", "error");
+    }
+  }
+
+  async function handleReset() {
+    if (!window.confirm("Reset the workspace? This deletes every document, its file and all its vectors. This can't be undone.")) return;
+    try {
+      const res = await fetch(`${API_BASE}/documents`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.detail || "Could not reset the workspace.", "error");
+        return;
+      }
+      setMessages([]);
+      setScopeId("");
+      setPanel((p) => ({ ...p, open: false, messageIndex: null }));
+      setSettingsOpen(false);
+      await fetchDocuments();
+      fetchStatus();
+      showToast(`Workspace reset. ${data.documents_removed ?? 0} documents removed.`);
+    } catch {
+      showToast("Cannot reach the server.", "error");
+    }
+  }
+
+  async function handleIndexAll() {
+    try {
+      const res = await fetch(`${API_BASE}/documents/index-all`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) showToast(`Indexed ${data.indexed_count ?? 0} documents.`, "success");
+      else showToast(data.detail || "Indexing failed.", "error");
+      await fetchDocuments();
+    } catch {
+      showToast("Cannot reach the server.", "error");
+    }
+  }
+
+  // ---------- Asking ----------
+
+  async function handleAsk(question, { documentId, scopeName } = {}) {
+    if (!question.trim() || isAsking) return;
+    const scope = documentId === undefined ? scopeId : documentId;
+    const scopedDoc = documents.find((d) => d.document_id === scope);
+    const history = messages
+      .filter((m) => !m.isError)
+      .slice(-MEMORY_TURNS)
+      .map((m) => ({ question: m.question, answer: (m.answer || "").slice(0, 1500) }));
+    const payload = { question, history, ...(scope ? { document_id: scope } : {}) };
+    const base = {
+      question,
+      scopeName: scopeName || (scopedDoc ? scopedDoc.original_filename || scopedDoc.name : null),
+    };
 
     setIsAsking(true);
+    setPendingQuestion(question);
+    setLiveSteps([]);
+    setRailOpen(false);
+
+    let result = null;
+    let errorText = null;
     try {
-      const res = await fetch(`${API_BASE}/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question,
-          ...(selectedDocumentId ? { document_id: selectedDocumentId } : {}),
-        }),
-      });
-
-      const data = await res.json();
-      if (res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            question,
-            answer: data.answer,
-            citations: data.citations || [],
-            grounded: data.grounded,
-            scopedDocumentName: selectedDocumentName || null,
-            timestamp: new Date().toISOString(),
-          },
-        ]);
-      } else {
-        const errorMsg = data.detail || "Failed to retrieve answer from Claro.";
-        showToast(errorMsg, "error");
-        setMessages((prev) => [
-          ...prev,
-          {
-            question,
-            answer: `Unable to complete request: ${errorMsg}`,
-            citations: [],
-            grounded: false,
-            isError: true,
-            scopedDocumentName: selectedDocumentName || null,
-            timestamp: new Date().toISOString(),
-          },
-        ]);
-      }
-    } catch (e) {
-      console.error("Q&A error:", e);
-      const networkMsg = "Network error communicating with Claro backend. Please check that the server is running on port 8000.";
-      showToast(networkMsg, "error");
-      setMessages((prev) => [
-        ...prev,
-        {
-          question,
-          answer: `Network connection error: ${networkMsg}`,
-          citations: [],
-          grounded: false,
-          isError: true,
-          scopedDocumentName: selectedDocumentName || null,
-          timestamp: new Date().toISOString(),
-        },
-      ]);
-    } finally {
-      setIsAsking(false);
-    }
-  }
-
-  // Synthesis Handler
-  async function handleRunSynthesis(topic, docIds) {
-    setIsSynthesizing(true);
-    const apiBase = getApiBase();
-    try {
-      const res = await fetch(`${apiBase}/synthesize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          topic,
-          document_ids: docIds && docIds.length > 0 ? docIds : null,
-        }),
-      });
-
-      let data = {};
       try {
-        data = await res.json();
-      } catch {
-        const textErr = await res.text().catch(() => "");
-        data = { detail: textErr || `Server returned HTTP ${res.status}` };
+        const res = await fetch(`${API_BASE}/ask/stream`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok && res.body) {
+          await readEventStream(res, (type, data) => {
+            if (type === "step") setLiveSteps((prev) => [...prev, data]);
+            else if (type === "result") result = data;
+          });
+        }
+      } catch (streamErr) {
+        console.warn("Streaming unavailable, falling back to /ask", streamErr);
       }
-
-      if (res.ok) {
-        setSynthesisResult(data);
-      } else {
-        showToast(data.detail || "Synthesis generation failed.", "error");
+      if (!result) {
+        const res = await fetch(`${API_BASE}/ask`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) result = data;
+        else errorText = data.detail || "Claro could not answer this question.";
       }
-    } catch (e) {
-      console.error("Synthesis error:", e);
-      showToast("Cannot connect to backend to generate synthesis.", "error");
-    } finally {
-      setIsSynthesizing(false);
+    } catch {
+      errorText = "Cannot reach the Claro server. Check that the backend is running.";
     }
+
+    const message = result
+      ? {
+          ...base,
+          answer: result.answer,
+          citations: result.citations || [],
+          grounded: result.grounded,
+          steps: result.steps || [],
+          route: result.route,
+          latencyMs: result.latency_ms,
+          bestScore: result.best_score,
+          standaloneQuestion: result.standalone_question,
+        }
+      : { ...base, answer: errorText, citations: [], grounded: false, isError: true };
+
+    const nextIndex = messages.length;
+    setMessages((prev) => [...prev, message]);
+    if (message.citations.length && window.matchMedia(WIDE).matches) {
+      setPanel({ open: true, messageIndex: nextIndex, citationIndex: 1, tab: "sources" });
+    }
+    setIsAsking(false);
+    setPendingQuestion("");
+    setLiveSteps([]);
   }
 
-  // Document Reader Navigation
-  function handleOpenReader(docId, page = 1) {
-    setReaderDocId(docId);
-    setReaderPage(page || 1);
-    setActiveMode("reader");
+  function handleSummarize(doc) {
+    const name = doc.original_filename || doc.name;
+    handleAsk(`Summarize ${name}`, { documentId: doc.document_id, scopeName: name });
   }
 
-  function handleScopeToDoc(docId, name) {
-    setSelectedDocumentId(docId);
-    setActiveMode("qa");
-    showToast(`Search scoped to: "${name}"`, "info");
+  function handleCompare() {
+    handleAsk("Compare my documents: their objectives, methods, key findings and limitations.", {
+      documentId: "",
+      scopeName: "All documents",
+    });
   }
 
-  function toggleMultiSelect(docId) {
-    setMultiSelectedIds((prev) =>
-      prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
-    );
+  function handleNewChat() {
+    setMessages([]);
+    setPanel((p) => ({ ...p, open: false, messageIndex: null }));
+    setRailOpen(false);
   }
+
+  function openCitation(messageIndex, citationIndex) {
+    setPanel({ open: true, messageIndex, citationIndex, tab: "sources" });
+  }
+
+  function openSteps(messageIndex) {
+    setPanel({ open: true, messageIndex, citationIndex: 1, tab: "steps" });
+  }
+
+  function togglePanel() {
+    setPanel((p) => {
+      if (p.open) return { ...p, open: false };
+      return { ...p, open: true, messageIndex: p.messageIndex ?? messages.length - 1 };
+    });
+  }
+
+  const panelMessage = panel.messageIndex != null ? messages[panel.messageIndex] : null;
+  const showPanel = panel.open && Boolean(panelMessage);
+  const active = { messageIndex: showPanel ? panel.messageIndex : null, citationIndex: panel.citationIndex };
 
   return (
-    <div className="app-container">
-      {/* Toast Notification */}
-      {toast && (
-        <div
-          style={{
-            ...styles.toast,
-            borderLeftColor:
-              toast.type === "error"
-                ? "var(--rose)"
-                : toast.type === "success"
-                ? "var(--emerald)"
-                : "var(--primary)",
-          }}
-          className="animate-fade-in"
-        >
-          {toast.message}
-        </div>
+    <div className={`app${railOpen ? " has-rail" : ""}${showPanel ? " has-panel" : ""}`}>
+      <DocumentRail
+        documents={documents}
+        scopeId={scopeId}
+        onScope={(id) => { setScopeId(id); setRailOpen(false); }}
+        onUpload={handleUpload}
+        isUploading={isUploading}
+        onDelete={handleDelete}
+        onSummarize={handleSummarize}
+        onNewChat={handleNewChat}
+        systemStatus={systemStatus}
+        onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
+        onClose={() => setRailOpen(false)}
+        apiBase={API_BASE}
+      />
+
+      <ChatView
+        documents={documents}
+        messages={messages}
+        isAsking={isAsking}
+        pendingQuestion={pendingQuestion}
+        liveSteps={liveSteps}
+        scopeId={scopeId}
+        onScope={setScopeId}
+        onAsk={(q) => handleAsk(q)}
+        onSummarize={handleSummarize}
+        onCompare={handleCompare}
+        onOpenCitation={openCitation}
+        onOpenSteps={openSteps}
+        active={active}
+        panelOpen={showPanel}
+        onTogglePanel={togglePanel}
+        onOpenRail={() => setRailOpen(true)}
+        onUpload={handleUpload}
+        isUploading={isUploading}
+        onExport={() => exportChat(messages)}
+      />
+
+      {showPanel && (
+        <SourcePanel
+          message={panelMessage}
+          citationIndex={panel.citationIndex}
+          tab={panel.tab}
+          onTab={(tab) => setPanel((p) => ({ ...p, tab }))}
+          onSelectCitation={(citationIndex) => setPanel((p) => ({ ...p, citationIndex }))}
+          onClose={() => setPanel((p) => ({ ...p, open: false }))}
+          apiBase={API_BASE}
+          documents={documents}
+        />
       )}
 
-      {/* Header */}
-      <Header
-        activeMode={activeMode}
-        setActiveMode={(mode) => {
-          setActiveMode(mode);
-          setIsMobileSidebarOpen(false);
+      <div
+        className="backdrop"
+        aria-hidden="true"
+        onClick={() => {
+          setRailOpen(false);
+          setPanel((p) => ({ ...p, open: false }));
         }}
-        systemStatus={systemStatus}
-        onOpenSetup={() => setIsSetupOpen(true)}
-        documentCount={documents.length}
-        theme={theme}
-        toggleTheme={toggleTheme}
-        onOpenMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
-        onOpenInstall={() => setIsInstallModalOpen(true)}
-        isInstallable={isInstallable}
       />
 
-      {/* Main Workspace Layout */}
-      <div className="workspace-layout">
-        {/* Document Library Sidebar */}
-        <Sidebar
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={() => setSettingsOpen(false)}
+          systemStatus={systemStatus}
+          onRefreshStatus={fetchStatus}
+          theme={theme}
+          onTheme={setTheme}
           documents={documents}
-          selectedDocumentId={selectedDocumentId}
-          onSelectDocument={setSelectedDocumentId}
-          multiSelectedIds={multiSelectedIds}
-          onToggleMultiSelect={toggleMultiSelect}
-          onUploadFile={handleUploadFile}
-          onDeleteDocument={handleDeleteDocument}
-          onOpenReader={handleOpenReader}
-          onRefresh={() => {
-            fetchDocuments();
-            fetchStatus();
-            showToast("Library updated", "info");
+          onIndexAll={handleIndexAll}
+          onResetWorkspace={handleReset}
+          installable={installable}
+          onInstall={async () => {
+            await promptPwaInstall();
+            setInstallable(false);
           }}
-          isUploading={isUploading}
-          collapsed={activeMode === "library"}
-          mobileOpen={isMobileSidebarOpen}
-          onCloseMobile={() => setIsMobileSidebarOpen(false)}
+          apiBase={API_BASE}
         />
+      )}
 
-        {/* Dynamic Mode Center Canvas */}
-        <main style={styles.mainCanvas} className="workspace-canvas">
-          {activeMode === "qa" && (
-            <ChatWorkspace
-              messages={messages}
-              onAskQuestion={handleAskQuestion}
-              isAsking={isAsking}
-              selectedDocumentId={selectedDocumentId}
-              selectedDocumentName={selectedDocumentName}
-              onClearScope={() => setSelectedDocumentId("")}
-              onOpenReader={handleOpenReader}
-            />
-          )}
-
-          {activeMode === "synthesis" && (
-            <SynthesisWorkspace
-              documents={documents}
-              multiSelectedIds={multiSelectedIds}
-              onToggleMultiSelect={toggleMultiSelect}
-              onRunSynthesis={handleRunSynthesis}
-              isSynthesizing={isSynthesizing}
-              synthesisResult={synthesisResult}
-            />
-          )}
-
-          {activeMode === "reader" && (
-            <DocumentReader
-              documents={documents}
-              activeDocId={readerDocId}
-              onSelectDoc={setReaderDocId}
-              targetPage={readerPage}
-              onScopeToDoc={handleScopeToDoc}
-            />
-          )}
-
-          {activeMode === "library" && (
-            <LibraryView
-              documents={documents}
-              onSelectDoc={handleOpenReader}
-              onScopeToDoc={handleScopeToDoc}
-              onDeleteDoc={handleDeleteDocument}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* Mobile Glassmorphic Bottom Navigation */}
-      <BottomNav
-        activeMode={activeMode}
-        setActiveMode={(mode) => {
-          setActiveMode(mode);
-          setIsMobileSidebarOpen(false);
-        }}
-        documentCount={documents.length}
-        onOpenMobileSidebar={() => setIsMobileSidebarOpen((prev) => !prev)}
-        isMobileSidebarOpen={isMobileSidebarOpen}
-      />
-
-      {/* PWA Install Promotion Modal */}
-      <InstallPromptModal
-        isOpen={isInstallModalOpen}
-        onClose={() => setIsInstallModalOpen(false)}
-      />
-
-      {/* Credentials Setup Modal */}
-      <SetupModal
-        isOpen={isSetupOpen}
-        onClose={() => setIsSetupOpen(false)}
-        systemStatus={systemStatus}
-        onRefresh={() => {
-          fetchStatus();
-          showToast("Credentials re-verified", "info");
-        }}
-      />
+      {toast && (
+        <div key={toast.id} className={`toast is-${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>
+          {toast.text}
+        </div>
+      )}
     </div>
   );
 }
-
-const styles = {
-  mainCanvas: {
-    display: "flex",
-    flex: 1,
-    height: "100%",
-    overflow: "hidden",
-    position: "relative",
-  },
-  toast: {
-    position: "fixed",
-    top: "76px",
-    right: "24px",
-    zIndex: 999,
-    padding: "10px 18px",
-    borderRadius: "var(--radius-md)",
-    backgroundColor: "var(--bg-elevated)",
-    border: "1px solid var(--border-medium)",
-    borderLeft: "3px solid var(--primary)",
-    color: "var(--text-primary)",
-    fontSize: "13px",
-    fontWeight: "600",
-    boxShadow: "var(--shadow-lg)",
-  },
-};
-
-export default App;

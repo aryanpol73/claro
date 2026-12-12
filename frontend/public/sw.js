@@ -3,7 +3,7 @@
    Fast caching, offline shell support & background resilience
    ========================================================================== */
 
-const CACHE_NAME = 'claro-cache-v2';
+const CACHE_NAME = 'claro-cache-v3';
 
 const PRECACHE_ASSETS = [
   '/',

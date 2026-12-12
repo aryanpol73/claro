@@ -58,6 +58,7 @@ def load_pptx(file_path: str) -> List[Document]:
             metadata={
                 "source": source_name,
                 "page": slide_number,
+                "page_type": "slide",
                 "total_pages": total_slides,
             },
         )

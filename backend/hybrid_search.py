@@ -1,6 +1,7 @@
 import re
 from typing import Any, Dict, List, Optional
 from backend.config import TOP_K_RESULTS
+from backend.document_store import registered_document_ids
 from backend.embeddings import get_embeddings
 from backend.vectorstore import get_pinecone_index
 
@@ -15,6 +16,25 @@ def _compute_lexical_overlap(query: str, text: str) -> float:
     return overlap / len(query_tokens)
 
 
+def _library_filter(
+    metadata_filter: Optional[Dict[str, Any]],
+    allowed_ids: set[str],
+) -> Optional[Dict[str, Any]]:
+    """Combine the caller's filter with "only documents still in the library".
+
+    Returns None when the caller scoped to a document that is no longer in the library.
+    """
+    library_only = {"document_id": {"$in": sorted(allowed_ids)}}
+    if not metadata_filter:
+        return library_only
+
+    scoped_id = metadata_filter.get("document_id")
+    if isinstance(scoped_id, str):
+        return metadata_filter if scoped_id in allowed_ids else None
+
+    return {"$and": [metadata_filter, library_only]}
+
+
 def retrieve_documents(
     query: str,
     top_k: int = TOP_K_RESULTS,
@@ -23,6 +43,8 @@ def retrieve_documents(
     """
     Retrieve and rank the most relevant document chunks from Pinecone.
     Performs vector similarity search combined with lexical boost for hybrid ranking.
+    Only documents that are currently in the library are searched, so vectors left
+    behind in Pinecone (for example after the server's disk was wiped) are never cited.
     """
     if not query or not query.strip():
         return []
@@ -33,6 +55,14 @@ def retrieve_documents(
 
     if top_k <= 0:
         top_k = TOP_K_RESULTS
+
+    allowed_ids = registered_document_ids()
+    if not allowed_ids:
+        return []
+
+    effective_filter = _library_filter(metadata_filter, allowed_ids)
+    if effective_filter is None:
+        return []
 
     # Retrieve slightly more candidates for hybrid re-ranking
     candidate_k = min(top_k * 2, 20)
@@ -47,7 +77,7 @@ def retrieve_documents(
             vector=query_vector,
             top_k=candidate_k,
             include_metadata=True,
-            filter=metadata_filter,
+            filter=effective_filter,
         )
 
         matches = (
@@ -71,6 +101,10 @@ def retrieve_documents(
         if hasattr(metadata, "items") and not isinstance(metadata, dict):
             metadata = dict(metadata)
 
+        document_id = str(metadata.get("document_id") or "")
+        if document_id not in allowed_ids:
+            continue
+
         text = metadata.get("text") or ""
         vector_score = float(match.get("score") if isinstance(match, dict) else (getattr(match, "score", 0.0) or 0.0))
 
@@ -83,9 +117,10 @@ def retrieve_documents(
             "score": round(combined_score, 4),
             "vector_score": round(vector_score, 4),
             "chunk_id": str(match.get("id") if isinstance(match, dict) else getattr(match, "id", "")),
-            "document_id": str(metadata.get("document_id") or ""),
+            "document_id": document_id,
             "source": str(metadata.get("source") or "Unknown Document"),
             "page": metadata.get("page") or "",
+            "page_type": str(metadata.get("page_type") or "page"),
             "metadata": metadata,
         })
 

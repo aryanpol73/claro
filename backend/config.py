@@ -33,7 +33,7 @@ METADATA_FILE = UPLOAD_DIR / "documents_metadata.json"
 # Ensure essential directories exist
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".ppt"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".pptx", ".txt", ".md"}
 MAX_FILE_SIZE_MB = 50
 
 # Embedding & LLM configuration with safe defaults
@@ -45,10 +45,38 @@ TOP_K_RESULTS = int(os.getenv("TOP_K_RESULTS", "4"))
 
 PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX_NAME", "academic-files-rag")
 
+# Cite-or-refuse thresholds, on the cosine similarity of the best retrieved passage.
+# Below MIN the agent refuses without calling the LLM; at or above CONFIDENT it skips
+# the extra LLM evidence check. Tune both by printing scores for relevant and
+# unrelated questions on your own documents.
+MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.5"))
+CONFIDENT_RELEVANCE_SCORE = float(os.getenv("CONFIDENT_RELEVANCE_SCORE", "0.65"))
+
+# Conversation memory: how many earlier question/answer pairs the agent reads.
+MAX_HISTORY_TURNS = int(os.getenv("MAX_HISTORY_TURNS", "4"))
+
+# Optional smaller/faster Groq model for the router, rewrite and verifier steps.
+ROUTER_MODEL = os.getenv("ROUTER_MODEL", "").strip() or None
+
+ENV_FILE = PROJECT_ROOT / ".env"
+
+
+def is_key_setup_allowed() -> bool:
+    """Whether POST /config/keys may write API keys.
+
+    ALLOW_KEY_SETUP=true/false decides when set. Otherwise it is allowed locally and
+    blocked on Render (which sets RENDER=true), so nobody on the internet can replace
+    the deployed backend's keys.
+    """
+    flag = os.getenv("ALLOW_KEY_SETUP", "").strip().lower()
+    if flag:
+        return flag in ("1", "true", "yes", "on")
+    return os.getenv("RENDER", "").strip().lower() != "true"
+
 
 def reload_env() -> None:
     """Reload .env file to immediately pick up user credential changes."""
-    env_file = PROJECT_ROOT / ".env"
+    env_file = ENV_FILE
     if env_file.exists():
         try:
             load_dotenv(env_file, override=True)
@@ -107,7 +135,7 @@ def update_api_keys(
     llm_model: str | None = None,
 ) -> dict:
     """Safely update environment variables and persist to .env file."""
-    env_file = PROJECT_ROOT / ".env"
+    env_file = ENV_FILE
     existing_lines = []
     if env_file.exists():
         try:
@@ -159,18 +187,20 @@ def update_api_keys(
         os.environ["LLM_MODEL"] = cleaned_model
         env_dict["LLM_MODEL"] = cleaned_model
 
-    # Write back to .env
-    out_lines = [
-        "# Claro Environment Configuration",
-        f"GROQ_API_KEY={env_dict.get('GROQ_API_KEY', os.getenv('GROQ_API_KEY', ''))}",
-        f"GOOGLE_API_KEY={env_dict.get('GOOGLE_API_KEY', os.getenv('GOOGLE_API_KEY', ''))}",
-        f"PINECONE_API_KEY={env_dict.get('PINECONE_API_KEY', os.getenv('PINECONE_API_KEY', ''))}",
-        f"PINECONE_INDEX_NAME={env_dict.get('PINECONE_INDEX_NAME', PINECONE_INDEX_NAME)}",
-        f"LLM_MODEL={env_dict.get('LLM_MODEL', LLM_MODEL)}",
-        f"EMBEDDING_MODEL={env_dict.get('EMBEDDING_MODEL', EMBEDDING_MODEL)}",
-        f"TEMPERATURE={env_dict.get('TEMPERATURE', str(TEMPERATURE))}",
-        f"TOP_K_RESULTS={env_dict.get('TOP_K_RESULTS', str(TOP_K_RESULTS))}",
-    ]
+    # Write back to .env, keeping any other settings already in the file
+    managed = {
+        "GROQ_API_KEY": env_dict.get("GROQ_API_KEY", os.getenv("GROQ_API_KEY", "")),
+        "GOOGLE_API_KEY": env_dict.get("GOOGLE_API_KEY", os.getenv("GOOGLE_API_KEY", "")),
+        "PINECONE_API_KEY": env_dict.get("PINECONE_API_KEY", os.getenv("PINECONE_API_KEY", "")),
+        "PINECONE_INDEX_NAME": env_dict.get("PINECONE_INDEX_NAME", PINECONE_INDEX_NAME),
+        "LLM_MODEL": env_dict.get("LLM_MODEL", LLM_MODEL),
+        "EMBEDDING_MODEL": env_dict.get("EMBEDDING_MODEL", EMBEDDING_MODEL),
+        "TEMPERATURE": env_dict.get("TEMPERATURE", str(TEMPERATURE)),
+        "TOP_K_RESULTS": env_dict.get("TOP_K_RESULTS", str(TOP_K_RESULTS)),
+    }
+    out_lines = ["# Claro Environment Configuration"]
+    out_lines += [f"{key}={value}" for key, value in managed.items()]
+    out_lines += [f"{key}={value}" for key, value in env_dict.items() if key not in managed]
     try:
         env_file.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
     except Exception as e:

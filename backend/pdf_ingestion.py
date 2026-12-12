@@ -53,6 +53,7 @@ def load_pdf(file_path: str) -> List[Document]:
                 metadata={
                     "source": os.path.basename(file_path),
                     "page": page_number + 1,  # 1-indexed for academic citations
+                    "page_type": "page",
                     "total_pages": len(pdf),
                     "ocr_used": ocr_used,
                 }
@@ -68,6 +69,7 @@ def load_pdf(file_path: str) -> List[Document]:
         loader = PyPDFLoader(file_path)
         docs = loader.load()
         for idx, doc in enumerate(docs):
+            doc.metadata["page_type"] = "page"
             if "page" not in doc.metadata:
                 doc.metadata["page"] = idx + 1
             else:

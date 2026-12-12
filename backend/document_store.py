@@ -156,6 +156,33 @@ def update_document_summary(document_id: str, summary: str, key_topics: Optional
         return False
 
 
+def registered_document_ids() -> set[str]:
+    """IDs of every document currently in the library (registry plus files on disk).
+
+    Retrieval only searches these, so vectors left behind in Pinecone after a disk
+    wipe or a failed delete can never be cited.
+    """
+    return {doc["document_id"] for doc in list_documents() if doc.get("document_id")}
+
+
+def clear_all_documents() -> Dict[str, int]:
+    """Delete every uploaded file and empty the registry. Returns what was removed."""
+    with _lock:
+        data = _read_metadata_unlocked()
+        files_deleted = 0
+        upload_path = Path(UPLOAD_DIR)
+        if upload_path.exists():
+            for entry in upload_path.iterdir():
+                if entry.is_file() and entry.name != METADATA_FILE.name:
+                    try:
+                        entry.unlink()
+                        files_deleted += 1
+                    except OSError as e:
+                        print(f"Warning: could not delete {entry.name}: {e}")
+        _write_metadata_unlocked({})
+        return {"documents_removed": len(data), "files_deleted": files_deleted}
+
+
 def delete_document(document_id: str) -> bool:
     with _lock:
         data = _read_metadata_unlocked()
