@@ -10,6 +10,7 @@ Without them Claro keeps working exactly as before: one shared workspace, no sig
 |---|---|---|
 | Who the user is | Supabase Auth (Google account) | Until the account is deleted |
 | Subjects (folders of documents) | Supabase table `subjects` | Permanently |
+| Saved chats | Supabase tables `chats` and `chat_messages` (each question and answer with its citations) | Until the user deletes the chat or its subject |
 | Document list, summaries | Supabase table `documents`, one row per user per file, each in one subject | Permanently |
 | Original files | Private Supabase bucket `documents`, folder per user | Permanently |
 | Search vectors | Pinecone, one namespace per user (`user-<id>`) | Permanently |
@@ -73,7 +74,7 @@ For local development put the same two lines in `frontend/.env.local`, and the b
 
 ## 6. Existing data
 
-**Adding Subjects to a project set up earlier:** run [`supabase/schema.sql`](../supabase/schema.sql) again in **SQL Editor** before deploying the new backend. It is safe to run again; it adds the `subjects` table and a `subject_id` column without touching existing rows. The first time each user opens Claro afterwards, their existing documents are put into a subject called **General**, which they can rename.
+**Adding Subjects or saved chats to a project set up earlier:** run [`supabase/schema.sql`](../supabase/schema.sql) again in **SQL Editor** before deploying the new backend. It is safe to run again; it adds the `subjects`, `chats` and `chat_messages` tables and a `subject_id` column without touching existing rows. The first time each user opens Claro afterwards, their existing documents are put into a subject called **General**, which they can rename.
 
 Documents uploaded before accounts were turned on sit in Pinecone's default namespace and in the old registry, which signed-in users cannot see. Each user uploads their own files once. To clear the old shared data, run the app once without the Supabase settings and use **Settings → Reset workspace**.
 

@@ -3,7 +3,7 @@
    Fast caching, offline shell support & background resilience
    ========================================================================== */
 
-const CACHE_NAME = 'claro-cache-v5';
+const CACHE_NAME = 'claro-cache-v6';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -70,6 +70,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/health') ||
     url.pathname.startsWith('/documents') ||
     url.pathname.startsWith('/subjects') ||
+    url.pathname.startsWith('/chats') ||
     url.pathname.startsWith('/status') ||
     url.pathname.startsWith('/files') ||
     url.pathname.startsWith('/ask') ||

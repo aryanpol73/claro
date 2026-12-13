@@ -30,17 +30,17 @@ class FakeSupabase:
     are enforced the way the real schema does.
     """
 
-    KEYS = {"documents": ("user_id", "document_id"), "subjects": ("id",)}
+    KEYS = {"documents": ("user_id", "document_id"), "subjects": ("id",), "chats": ("id",), "chat_messages": ("id",)}
 
     def __init__(self):
-        self.tables = {"documents": {}, "subjects": {}}
+        self.tables = {"documents": {}, "subjects": {}, "chats": {}, "chat_messages": {}}
         self.files = {}  # path -> bytes
         self._clock = 0
 
     @staticmethod
     def _matches(row, params):
         for column, condition in params.items():
-            if column in ("select", "order", "on_conflict"):
+            if column in ("select", "order", "on_conflict", "limit"):
                 continue
             if condition == "is.null":
                 if row.get(column) is not None:
@@ -56,6 +56,26 @@ class FakeSupabase:
         found = self.tables["subjects"].get((subject,))
         return bool(found) and found["user_id"] == row["user_id"]
 
+    def _chat_ok(self, row):
+        found = self.tables["chats"].get((row.get("chat_id"),))
+        return bool(found) and found["user_id"] == row["user_id"]
+
+    def _stamp(self):
+        self._clock += 1
+        return f"2026-01-01T{self._clock // 3600:02d}:{self._clock // 60 % 60:02d}:{self._clock % 60:02d}+00:00"
+
+    def _cascade(self, table, keys):
+        """ON DELETE CASCADE: subjects -> chats -> chat_messages."""
+        ids = {k[0] for k in keys}
+        if table == "subjects":
+            chats = [k for k, c in self.tables["chats"].items() if c["subject_id"] in ids]
+            self._cascade("chats", chats)
+            for k in chats:
+                self.tables["chats"].pop(k)
+        if table == "chats":
+            for k in [k for k, m in self.tables["chat_messages"].items() if m["chat_id"] in ids]:
+                self.tables["chat_messages"].pop(k)
+
     def _rest(self, request, table, params):
         rows = self.tables[table]
         keys = self.KEYS[table]
@@ -63,20 +83,28 @@ class FakeSupabase:
             found = [r for r in rows.values() if self._matches(r, params)]
             if "order" in params:
                 field, _, direction = params["order"].partition(".")
-                found.sort(key=lambda r: str(r.get(field) or ""), reverse=direction == "desc")
+                found.sort(key=lambda r: r.get(field) if isinstance(r.get(field), int) else str(r.get(field) or ""),
+                           reverse=direction == "desc")
             return httpx.Response(200, json=found)
         if request.method == "POST":
             row = json.loads(request.content)
             if table == "subjects":
                 if any(r["user_id"] == row["user_id"] and r["name"].lower() == row["name"].lower() for r in rows.values()):
                     return httpx.Response(409, json={"message": "duplicate key value violates unique constraint"})
-                self._clock += 1
+            if table in ("subjects", "chats"):
                 row.setdefault("id", str(uuid.uuid4()))
-                row.setdefault("created_at", f"2026-01-01T00:{self._clock // 60:02d}:{self._clock % 60:02d}+00:00")
+                row.setdefault("created_at", self._stamp())
+            if table == "chats":
+                row.setdefault("updated_at", row["created_at"])
+            if table == "chat_messages":
+                row.setdefault("id", max((k[0] for k in rows), default=0) + 1)
+                row.setdefault("created_at", self._stamp())
             key = tuple(row[k] for k in keys)
             merged = {**rows.get(key, {}), **row}
-            if table == "documents" and not self._subject_ok(merged):
-                return httpx.Response(409, json={"message": "violates foreign key constraint documents_subject_fk"})
+            if table in ("documents", "chats") and not self._subject_ok(merged):
+                return httpx.Response(409, json={"message": "violates foreign key constraint (subject)"})
+            if table == "chat_messages" and not self._chat_ok(merged):
+                return httpx.Response(409, json={"message": "violates foreign key constraint (chat)"})
             rows[key] = merged
             return httpx.Response(201, json=[merged])
         if request.method == "PATCH":
@@ -85,7 +113,7 @@ class FakeSupabase:
             for key, row in rows.items():
                 if self._matches(row, params):
                     updated = {**row, **values}
-                    if table == "documents" and not self._subject_ok(updated):
+                    if table in ("documents", "chats") and not self._subject_ok(updated):
                         return httpx.Response(409, json={"message": "violates foreign key constraint"})
                     rows[key] = updated
                     changed.append(updated)
@@ -96,6 +124,7 @@ class FakeSupabase:
                 ids = {k[0] for k in gone}
                 if any(d.get("subject_id") in ids for d in self.tables["documents"].values()):
                     return httpx.Response(409, json={"message": "still referenced from table documents"})
+            self._cascade(table, gone)
             return httpx.Response(200, json=[rows.pop(k) for k in gone])
         return httpx.Response(405)
 
