@@ -53,14 +53,23 @@ async function currentToken() {
   return accessToken;
 }
 
-/** fetch() with the signed-in user's token attached. */
+// The subject (folder of documents) the user is working in. Every request names it,
+// and the server keeps document lists and searches inside it.
+let activeSubjectId = null;
+
+export function setActiveSubject(subjectId) {
+  activeSubjectId = subjectId || null;
+}
+
+/** fetch() with the signed-in user's token and the current subject attached. */
 export async function apiFetch(input, init = {}) {
   const token = await currentToken();
-  if (!token) return fetch(input, init);
+  if (!token && !activeSubjectId) return fetch(input, init);
   const headers = new Headers(init.headers || {});
-  headers.set("Authorization", `Bearer ${token}`);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (activeSubjectId) headers.set("X-Claro-Subject", activeSubjectId);
   const response = await fetch(input, { ...init, headers });
-  if (response.status === 401) signedOutListeners.forEach((listener) => listener(token));
+  if (token && response.status === 401) signedOutListeners.forEach((listener) => listener(token));
   return response;
 }
 

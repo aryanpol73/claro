@@ -21,7 +21,7 @@ from backend.config import (
     update_api_keys,
 )
 from backend.agent import run_agent, stream_agent
-from backend.auth import auth_enabled, current_user_id, has_user, require_user
+from backend.auth import auth_enabled, current_subject_id, current_user_id, has_user, is_subject_id, require_user
 from backend import file_store
 from backend.document_metadata import generate_document_id
 from backend.document_loader import load_document
@@ -31,7 +31,18 @@ from backend.document_store import (
     get_document as get_document_meta,
     list_documents as list_documents_meta,
     save_document,
+    set_document_subject,
     update_document_summary,
+)
+from backend.supabase_client import SupabaseError
+from backend.subject_store import (
+    SubjectError,
+    create_subject,
+    delete_all_subject_records,
+    delete_subject_record,
+    get_subject,
+    list_subjects,
+    rename_subject,
 )
 from backend.ingestion_pipeline import ingest_document
 from backend.rag import (
@@ -380,6 +391,24 @@ async def upload_file(file: UploadFile = File(...)) -> dict:
             )
 
         document_id = generate_document_id(file_bytes)
+
+        subject_id = current_subject_id()
+        if subject_id and not await run_in_threadpool(get_subject, subject_id):
+            raise HTTPException(status_code=404, detail="This subject no longer exists. Pick a subject and upload again.")
+        existing = await run_in_threadpool(get_document_meta, document_id)
+        if existing and subject_id and existing.get("subject_id") not in (None, subject_id):
+            other = await run_in_threadpool(get_subject, existing["subject_id"])
+            if other:
+                # One document, one subject: say where it is and let the user move it here.
+                return {
+                    "message": f'Already in your "{other["name"]}" subject',
+                    "document_id": document_id,
+                    "filename": existing.get("original_filename") or original_filename,
+                    "skipped": True,
+                    "other_subject": {"id": other["id"], "name": other["name"]},
+                    "document": existing,
+                }
+
         stored_path = await run_in_threadpool(file_store.save_file, document_id, original_filename, file_bytes)
 
         # If vector database is not configured yet, save file and extract metadata with pending_index status
@@ -579,7 +608,8 @@ def get_file(document_id: Optional[str] = None, filename: Optional[str] = None):
 
 @router.delete("/documents")
 async def reset_workspace() -> dict:
-    """Reset the workspace: delete every vector in Pinecone, every uploaded file and the registry."""
+    """Reset the workspace: delete every vector in Pinecone, every uploaded file, the registry
+    and every subject."""
     vectors_cleared = False
     if is_pinecone_configured():
         try:
@@ -589,6 +619,7 @@ async def reset_workspace() -> dict:
             raise HTTPException(status_code=500, detail="Could not clear the vector index. Nothing else was deleted.")
 
     removed = await run_in_threadpool(clear_all_documents)
+    removed["subjects_removed"] = await run_in_threadpool(delete_all_subject_records)
     user = current_user_id()
     with _PAGE_CACHE_LOCK:
         for key in [k for k in _PAGE_CACHE if k[0] == user]:
@@ -647,3 +678,90 @@ async def delete_document(document_id: str) -> dict:
     except Exception as e:
         print(f"DELETE DOCUMENT ERROR: {e}")
         raise HTTPException(status_code=500, detail="Failed to delete document.")
+
+
+# ---------------------------------------------------------------- subjects
+
+class SubjectInput(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class MoveInput(BaseModel):
+    subject_id: str = Field(min_length=1, max_length=64)
+
+
+SUBJECTS_NOT_SET_UP = (
+    "Subjects are not set up in the database yet. Run supabase/schema.sql again in "
+    "Supabase (SQL Editor), then reload Claro."
+)
+
+
+def _subjects_unavailable(error: Exception) -> HTTPException:
+    """A Supabase error on the subjects table almost always means the new schema was not run."""
+    print(f"SUBJECTS ERROR: {error}")
+    return HTTPException(status_code=503, detail=SUBJECTS_NOT_SET_UP)
+
+
+def _subject_or_404(subject_id: str) -> Dict[str, Any]:
+    subject = get_subject(subject_id) if is_subject_id(subject_id) else None
+    if not subject:
+        raise HTTPException(status_code=404, detail="Subject not found.")
+    return subject
+
+
+@router.get("/subjects")
+def get_subjects() -> dict:
+    """The user's subjects with their document counts. Unfiled documents go into "General"."""
+    try:
+        return {"subjects": list_subjects()}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e)
+
+
+@router.post("/subjects", status_code=201)
+def post_subject(body: SubjectInput) -> dict:
+    try:
+        subject = create_subject(body.name)
+    except SubjectError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except SupabaseError as e:
+        raise _subjects_unavailable(e)
+    return {"subject": {**subject, "document_count": 0}}
+
+
+@router.patch("/subjects/{subject_id}")
+def patch_subject(subject_id: str, body: SubjectInput) -> dict:
+    _subject_or_404(subject_id)
+    try:
+        return {"subject": rename_subject(subject_id, body.name)}
+    except SubjectError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/subjects/{subject_id}")
+async def remove_subject(subject_id: str) -> dict:
+    """Delete a subject with every document in it: files, vectors and registry entries."""
+    await run_in_threadpool(_subject_or_404, subject_id)
+    docs = await run_in_threadpool(list_documents_meta, True)
+    removed = 0
+    for doc in docs:
+        if doc.get("subject_id") != subject_id:
+            continue
+        try:
+            await delete_document(doc["document_id"])
+            removed += 1
+        except HTTPException as e:
+            if e.status_code != 404:
+                raise
+    await run_in_threadpool(delete_subject_record, subject_id)
+    return {"message": "Subject deleted", "subject_id": subject_id, "documents_removed": removed}
+
+
+@router.post("/documents/{document_id}/move")
+def move_document(document_id: str, body: MoveInput) -> dict:
+    """Move a document to another subject. Nothing is re-indexed."""
+    subject = _subject_or_404(body.subject_id.strip().lower())
+    if not get_document_meta(document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    set_document_subject(document_id, subject["id"])
+    return {"document": get_document_meta(document_id), "subject": {"id": subject["id"], "name": subject["name"]}}

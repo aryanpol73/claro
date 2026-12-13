@@ -9,6 +9,7 @@ Without those settings Claro runs in single-user local mode, exactly as before.
 """
 
 import os
+import re
 from contextvars import ContextVar
 from functools import lru_cache
 from typing import Optional
@@ -20,6 +21,11 @@ LOCAL_USER = "local"
 PUBLIC_PATHS = {"/", "/health", "/status", "/config", "/docs", "/openapi.json"}
 
 _current_user: ContextVar[Optional[str]] = ContextVar("claro_user", default=None)
+# The subject (folder of documents) the user is working in, sent by the browser on
+# every request. Document lists and searches only cover this subject.
+_current_subject: ContextVar[Optional[str]] = ContextVar("claro_subject", default=None)
+SUBJECT_HEADER = "x-claro-subject"
+_SUBJECT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 def supabase_url() -> str:
@@ -53,6 +59,19 @@ def has_user() -> bool:
 def set_current_user(user_id: Optional[str]):
     """Set the user for this context; returns a token for ContextVar.reset."""
     return _current_user.set(user_id)
+
+
+def current_subject_id() -> Optional[str]:
+    """The subject this request works in, or None for "every subject"."""
+    return _current_subject.get()
+
+
+def set_current_subject(subject_id: Optional[str]):
+    return _current_subject.set(subject_id)
+
+
+def is_subject_id(value: str) -> bool:
+    return bool(_SUBJECT_ID.match(value or ""))
 
 
 def pinecone_namespace() -> str:
@@ -93,6 +112,11 @@ def verify_token(token: str) -> str:
 async def require_user(request: Request) -> None:
     """Router-wide dependency. Async on purpose: a context variable set here is copied
     into the worker thread that runs each sync route, and into streamed responses."""
+    subject = request.headers.get(SUBJECT_HEADER, "").strip().lower()
+    if subject and not is_subject_id(subject):
+        raise HTTPException(status_code=400, detail="Unknown subject.")
+    set_current_subject(subject or None)
+
     if not auth_enabled():
         set_current_user(LOCAL_USER)
         return

@@ -26,6 +26,7 @@ export function SettingsDialog({
   documents,
   onIndexAll,
   onResetWorkspace,
+  subjectCount = 0,
   installable,
   onInstall,
   apiBase,
@@ -163,8 +164,8 @@ export function SettingsDialog({
                 Index {pending} pending document{pending === 1 ? "" : "s"}
               </button>
             )}
-            <p>Reset deletes every document, its file and all its vectors. This can't be undone.</p>
-            <button className="btn btn-danger btn-sm" style={{ alignSelf: "flex-start" }} onClick={onResetWorkspace} disabled={documents.length === 0}>
+            <p>Reset deletes every subject and every document in them, with its file and all its vectors. This can't be undone.</p>
+            <button className="btn btn-danger btn-sm" style={{ alignSelf: "flex-start" }} onClick={onResetWorkspace} disabled={documents.length === 0 && subjectCount === 0}>
               Reset workspace
             </button>
           </section>
