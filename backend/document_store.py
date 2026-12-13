@@ -5,13 +5,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from backend.auth import auth_enabled, current_user_id
+from backend.auth import auth_enabled, current_subject_id, current_user_id
 from backend.config import METADATA_FILE, UPLOAD_DIR
 
 # Columns stored in Supabase; anything else in a row is ignored.
 _COLUMNS = (
     "document_id", "original_filename", "stored_filename", "file_extension", "size_bytes", "size_mb",
-    "total_pages", "total_chunks", "status", "summary", "key_topics", "uploaded_at",
+    "total_pages", "total_chunks", "status", "summary", "key_topics", "uploaded_at", "subject_id",
 )
 
 
@@ -24,6 +24,13 @@ def _clean_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return {k: row.get(k) for k in _COLUMNS if k in row}
 
 _lock = threading.Lock()
+
+# Local mode keeps the subjects list next to the documents registry (see subject_store).
+SUBJECTS_FILENAME = "subjects.json"
+
+
+def _is_registry_file(entry: Path) -> bool:
+    return entry.name in (METADATA_FILE.name, SUBJECTS_FILENAME)
 
 
 def _read_metadata_unlocked() -> Dict[str, Dict[str, Any]]:
@@ -91,9 +98,17 @@ def get_document(document_id: str) -> Optional[Dict[str, Any]]:
         return data.get(document_id)
 
 
-def list_documents() -> List[Dict[str, Any]]:
+def list_documents(all_subjects: bool = False) -> List[Dict[str, Any]]:
+    """The documents in the subject this request works in (every document when the
+    request names no subject, or with all_subjects=True)."""
+    subject_id = None if all_subjects else current_subject_id()
     if auth_enabled():
-        return [_clean_row(r) for r in _cloud().select_documents(current_user_id())]
+        return [_clean_row(r) for r in _cloud().select_documents(current_user_id(), subject_id=subject_id)]
+    docs = _list_local_documents()
+    return [d for d in docs if d.get("subject_id") == subject_id] if subject_id else docs
+
+
+def _list_local_documents() -> List[Dict[str, Any]]:
     with _lock:
         data = _read_metadata_unlocked()
         # Also check disk for any files not yet in registry
@@ -102,7 +117,7 @@ def list_documents() -> List[Dict[str, Any]]:
 
         if upload_path.exists():
             for entry in upload_path.iterdir():
-                if entry.is_file() and entry.name != METADATA_FILE.name and not entry.name.endswith(".tmp"):
+                if entry.is_file() and not _is_registry_file(entry) and not entry.name.endswith(".tmp"):
                     doc_id = entry.stem
                     if len(doc_id) == 64 and doc_id not in data:
                         stat = entry.stat()
@@ -140,6 +155,8 @@ def save_document(
     summary: Optional[str] = None,
     key_topics: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    """Create or update a document. A new document goes into the request's subject;
+    an existing one stays where it is (moving is set_document_subject's job)."""
     if auth_enabled():
         user_id = current_user_id()
         existing = get_document(document_id) or {}
@@ -169,6 +186,7 @@ def _merge_entry(doc_entry, document_id, original_filename, stored_filename, siz
         "total_pages": total_pages if total_pages is not None else doc_entry.get("total_pages"),
         "total_chunks": total_chunks if total_chunks is not None else doc_entry.get("total_chunks"),
         "status": status,
+        "subject_id": doc_entry.get("subject_id") or current_subject_id(),
     })
     if summary is not None:
         doc_entry["summary"] = summary
@@ -198,11 +216,48 @@ def update_document_summary(document_id: str, summary: str, key_topics: Optional
         return False
 
 
+def set_document_subject(document_id: str, subject_id: str) -> bool:
+    """Move a document to another subject. Its file and vectors stay as they are."""
+    if auth_enabled():
+        return _cloud().update_documents(current_user_id(), {"subject_id": subject_id}, document_id=f"eq.{document_id}") > 0
+    with _lock:
+        data = _read_metadata_unlocked()
+        if document_id not in data:
+            return False
+        data[document_id]["subject_id"] = subject_id
+        _write_metadata_unlocked(data)
+        return True
+
+
+def adopt_unfiled_documents(subject_id: str, known_subject_ids: set[str]) -> int:
+    """Put documents that have no subject (or one that no longer exists) into subject_id."""
+    if auth_enabled():
+        user = current_user_id()
+        moved = _cloud().update_documents(user, {"subject_id": subject_id}, subject_id="is.null")
+        stray = [d["document_id"] for d in list_documents(all_subjects=True)
+                 if d.get("subject_id") and d["subject_id"] not in known_subject_ids]
+        for doc_id in stray:
+            moved += _cloud().update_documents(user, {"subject_id": subject_id}, document_id=f"eq.{doc_id}")
+        return moved
+    _list_local_documents()  # registers files found on disk first
+    with _lock:
+        data = _read_metadata_unlocked()
+        moved = 0
+        for entry in data.values():
+            if entry.get("subject_id") not in known_subject_ids:
+                entry["subject_id"] = subject_id
+                moved += 1
+        if moved:
+            _write_metadata_unlocked(data)
+        return moved
+
+
 def registered_document_ids() -> set[str]:
-    """IDs of every document currently in the library (registry plus files on disk).
+    """IDs of every document in the library, within the request's subject.
 
     Retrieval only searches these, so vectors left behind in Pinecone after a disk
-    wipe or a failed delete can never be cited.
+    wipe or a failed delete can never be cited, and one subject's notes never answer
+    a question asked in another.
     """
     return {doc["document_id"] for doc in list_documents() if doc.get("document_id")}
 
@@ -219,7 +274,7 @@ def clear_all_documents() -> Dict[str, int]:
         upload_path = Path(UPLOAD_DIR)
         if upload_path.exists():
             for entry in upload_path.iterdir():
-                if entry.is_file() and entry.name != METADATA_FILE.name:
+                if entry.is_file() and not _is_registry_file(entry):
                     try:
                         entry.unlink()
                         files_deleted += 1

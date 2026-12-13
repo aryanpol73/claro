@@ -368,6 +368,7 @@ export function ChatView({
   panelOpen,
   onTogglePanel,
   onNewChat,
+  subjectName,
   onUpload,
   isUploading,
   onExport,
@@ -379,7 +380,7 @@ export function ChatView({
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length, isAsking, liveSteps.length]);
 
-  const title = messages.length ? messages[0].question : "New chat";
+  const title = messages.length ? messages[0].question : subjectName || "New chat";
   const hasSources = messages.some((m) => (m.citations || []).length || (m.steps || []).length);
 
   return (

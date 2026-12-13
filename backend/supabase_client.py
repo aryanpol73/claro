@@ -1,4 +1,4 @@
-"""Thin Supabase client for the backend: the documents table and the file bucket.
+"""Thin Supabase client for the backend: the documents and subjects tables and the file bucket.
 
 The backend uses the service-role key, which bypasses row-level security, so every
 call here filters by user id itself. Row-level security stays on with no policies, so
@@ -13,6 +13,7 @@ import httpx
 from backend.auth import supabase_service_key, supabase_url
 
 TABLE = "documents"
+SUBJECTS = "subjects"
 BUCKET = "documents"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
@@ -36,12 +37,23 @@ class SupabaseClient:
 
     # ------------------------------------------------------------ documents table
 
-    def select_documents(self, user_id: str, document_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    def select_documents(
+        self, user_id: str, document_id: Optional[str] = None, subject_id: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         params = {"select": "*", "user_id": f"eq.{user_id}", "order": "uploaded_at.desc"}
         if document_id:
             params["document_id"] = f"eq.{document_id}"
+        if subject_id:
+            params["subject_id"] = f"eq.{subject_id}"
         response = self.http.get(f"{self.url}/rest/v1/{TABLE}", params=params, headers=self.headers)
         return self._check(response).json()
+
+    def update_documents(self, user_id: str, values: Dict[str, Any], **filters: str) -> int:
+        """Set columns on the user's documents matching PostgREST filters, e.g. subject_id="is.null"."""
+        params = {"user_id": f"eq.{user_id}", **filters}
+        headers = {**self.headers, "Prefer": "return=representation"}
+        response = self.http.patch(f"{self.url}/rest/v1/{TABLE}", params=params, json=values, headers=headers)
+        return len(self._check(response).json())
 
     def upsert_document(self, row: Dict[str, Any]) -> Dict[str, Any]:
         headers = {**self.headers, "Prefer": "resolution=merge-duplicates,return=representation"}
@@ -60,6 +72,36 @@ class SupabaseClient:
             params["document_id"] = f"eq.{document_id}"
         headers = {**self.headers, "Prefer": "return=representation"}
         response = self.http.delete(f"{self.url}/rest/v1/{TABLE}", params=params, headers=headers)
+        return len(self._check(response).json())
+
+    # ------------------------------------------------------------ subjects table
+
+    def select_subjects(self, user_id: str, subject_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        params = {"select": "id,name,created_at", "user_id": f"eq.{user_id}", "order": "created_at.asc"}
+        if subject_id:
+            params["id"] = f"eq.{subject_id}"
+        response = self.http.get(f"{self.url}/rest/v1/{SUBJECTS}", params=params, headers=self.headers)
+        return self._check(response).json()
+
+    def insert_subject(self, user_id: str, name: str) -> Dict[str, Any]:
+        headers = {**self.headers, "Prefer": "return=representation"}
+        response = self.http.post(
+            f"{self.url}/rest/v1/{SUBJECTS}", json={"user_id": user_id, "name": name}, headers=headers
+        )
+        return self._check(response).json()[0]
+
+    def update_subject(self, user_id: str, subject_id: str, name: str) -> bool:
+        params = {"user_id": f"eq.{user_id}", "id": f"eq.{subject_id}"}
+        headers = {**self.headers, "Prefer": "return=representation"}
+        response = self.http.patch(f"{self.url}/rest/v1/{SUBJECTS}", params=params, json={"name": name}, headers=headers)
+        return bool(self._check(response).json())
+
+    def delete_subjects(self, user_id: str, subject_id: Optional[str] = None) -> int:
+        params = {"user_id": f"eq.{user_id}"}
+        if subject_id:
+            params["id"] = f"eq.{subject_id}"
+        headers = {**self.headers, "Prefer": "return=representation"}
+        response = self.http.delete(f"{self.url}/rest/v1/{SUBJECTS}", params=params, headers=headers)
         return len(self._check(response).json())
 
     # ------------------------------------------------------------ file bucket

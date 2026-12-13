@@ -5,6 +5,7 @@ tests exercise the real HTTP calls the backend makes.
 """
 import json
 import time
+import uuid
 from unittest.mock import patch
 from urllib.parse import unquote
 
@@ -22,11 +23,81 @@ BOB = "22222222-2222-2222-2222-222222222222"
 
 
 class FakeSupabase:
-    """Just enough PostgREST and Storage to back the documents table and bucket."""
+    """Just enough PostgREST and Storage to back Claro's tables and bucket.
+
+    Tables are dicts keyed by primary key. Filters support eq. and is.null; the
+    documents -> subjects foreign key (same user) and unique subject names per user
+    are enforced the way the real schema does.
+    """
+
+    KEYS = {"documents": ("user_id", "document_id"), "subjects": ("id",)}
 
     def __init__(self):
-        self.rows = {}   # (user_id, document_id) -> row
+        self.tables = {"documents": {}, "subjects": {}}
         self.files = {}  # path -> bytes
+        self._clock = 0
+
+    @staticmethod
+    def _matches(row, params):
+        for column, condition in params.items():
+            if column in ("select", "order", "on_conflict"):
+                continue
+            if condition == "is.null":
+                if row.get(column) is not None:
+                    return False
+            elif condition.startswith("eq.") and str(row.get(column)) != condition[3:]:
+                return False
+        return True
+
+    def _subject_ok(self, row):
+        subject = row.get("subject_id")
+        if subject is None:
+            return True
+        found = self.tables["subjects"].get((subject,))
+        return bool(found) and found["user_id"] == row["user_id"]
+
+    def _rest(self, request, table, params):
+        rows = self.tables[table]
+        keys = self.KEYS[table]
+        if request.method == "GET":
+            found = [r for r in rows.values() if self._matches(r, params)]
+            if "order" in params:
+                field, _, direction = params["order"].partition(".")
+                found.sort(key=lambda r: str(r.get(field) or ""), reverse=direction == "desc")
+            return httpx.Response(200, json=found)
+        if request.method == "POST":
+            row = json.loads(request.content)
+            if table == "subjects":
+                if any(r["user_id"] == row["user_id"] and r["name"].lower() == row["name"].lower() for r in rows.values()):
+                    return httpx.Response(409, json={"message": "duplicate key value violates unique constraint"})
+                self._clock += 1
+                row.setdefault("id", str(uuid.uuid4()))
+                row.setdefault("created_at", f"2026-01-01T00:{self._clock // 60:02d}:{self._clock % 60:02d}+00:00")
+            key = tuple(row[k] for k in keys)
+            merged = {**rows.get(key, {}), **row}
+            if table == "documents" and not self._subject_ok(merged):
+                return httpx.Response(409, json={"message": "violates foreign key constraint documents_subject_fk"})
+            rows[key] = merged
+            return httpx.Response(201, json=[merged])
+        if request.method == "PATCH":
+            values = json.loads(request.content)
+            changed = []
+            for key, row in rows.items():
+                if self._matches(row, params):
+                    updated = {**row, **values}
+                    if table == "documents" and not self._subject_ok(updated):
+                        return httpx.Response(409, json={"message": "violates foreign key constraint"})
+                    rows[key] = updated
+                    changed.append(updated)
+            return httpx.Response(200, json=changed)
+        if request.method == "DELETE":
+            gone = [k for k, r in rows.items() if self._matches(r, params)]
+            if table == "subjects":
+                ids = {k[0] for k in gone}
+                if any(d.get("subject_id") in ids for d in self.tables["documents"].values()):
+                    return httpx.Response(409, json={"message": "still referenced from table documents"})
+            return httpx.Response(200, json=[rows.pop(k) for k in gone])
+        return httpx.Response(405)
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = unquote(request.url.path)
@@ -34,20 +105,9 @@ class FakeSupabase:
         if request.headers.get("apikey") != "service-key":
             return httpx.Response(401, json={"message": "bad key"})
 
-        if path == "/rest/v1/documents":
-            user = params.get("user_id", "").removeprefix("eq.")
-            doc = params.get("document_id", "").removeprefix("eq.")
-            if request.method == "GET":
-                rows = [r for (u, d), r in self.rows.items() if u == user and (not doc or d == doc)]
-                return httpx.Response(200, json=rows)
-            if request.method == "POST":
-                row = json.loads(request.content)
-                key = (row["user_id"], row["document_id"])
-                self.rows[key] = {**self.rows.get(key, {}), **row}
-                return httpx.Response(201, json=[self.rows[key]])
-            if request.method == "DELETE":
-                gone = [k for k in self.rows if k[0] == user and (not doc or k[1] == doc)]
-                return httpx.Response(200, json=[self.rows.pop(k) for k in gone])
+        table = path.removeprefix("/rest/v1/")
+        if path.startswith("/rest/v1/") and table in self.tables:
+            return self._rest(request, table, params)
 
         prefix = "/storage/v1/object/documents/"
         if path.startswith(prefix):

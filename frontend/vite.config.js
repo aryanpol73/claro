@@ -31,6 +31,10 @@ export default defineConfig({
         changeOrigin: true,
         proxyTimeout: 300000,
       },
+      '/subjects': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
       '/upload': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,

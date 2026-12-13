@@ -6,6 +6,7 @@ import {
   IconChat,
   IconCheckCircle,
   IconFile,
+  IconGrid,
   IconMap,
   IconMore,
   IconPlus,
@@ -14,6 +15,7 @@ import {
   IconX,
 } from "./Icons";
 import { openFile } from "../auth";
+import { SubjectSwitcher } from "./Subjects";
 
 const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
 
@@ -42,7 +44,7 @@ function docStatus(doc) {
   return { text: count ? `${count} ${noun} · Ready` : "Ready", tone: "" };
 }
 
-function DocRow({ doc, active, onScope, onSummarize, onDelete, apiBase }) {
+function DocRow({ doc, active, onScope, onSummarize, onDelete, onMove, apiBase }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useDismiss(menuOpen, () => setMenuOpen(false));
   const kind = fileKind(doc);
@@ -88,6 +90,11 @@ function DocRow({ doc, active, onScope, onSummarize, onDelete, apiBase }) {
             >
               Open original file
             </button>
+            {onMove && (
+              <button className="menu-item" role="menuitem" onClick={() => { setMenuOpen(false); onMove(doc); }}>
+                Move to another subject
+              </button>
+            )}
             <div className="menu-sep" />
             <button className="menu-item is-danger" role="menuitem" onClick={() => { setMenuOpen(false); onDelete(doc); }}>
               Delete
@@ -120,6 +127,13 @@ export function DocumentRail({
   collapsed,
   onToggleCollapsed,
   apiBase,
+  subjects,
+  subjectId,
+  onSelectSubject,
+  onCreateSubject,
+  onRenameSubject,
+  onShowSubjects,
+  onMoveDocument,
 }) {
   const fileInput = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -154,8 +168,17 @@ export function DocumentRail({
         </button>
       </div>
 
+      <SubjectSwitcher
+        subjects={subjects}
+        subjectId={subjectId}
+        onSelect={onSelectSubject}
+        onCreate={onCreateSubject}
+        onRename={onRenameSubject}
+        onShowAll={onShowSubjects}
+      />
+
       <div className="rail-new">
-        <button className="btn btn-secondary btn-block" onClick={onNewChat}>
+        <button className="btn btn-secondary btn-block" onClick={onNewChat} disabled={!subjectId}>
           <IconPlus />New chat
         </button>
       </div>
@@ -175,7 +198,7 @@ export function DocumentRail({
 
       <div className="rail-section-head">
         <span>Documents · {documents.length}</span>
-        <button className="icon-btn" aria-label="Add documents" onClick={() => fileInput.current?.click()}>
+        <button className="icon-btn" aria-label="Add documents" disabled={!subjectId} onClick={() => fileInput.current?.click()}>
           <IconPlus />
         </button>
       </div>
@@ -193,8 +216,10 @@ export function DocumentRail({
         }}
       />
 
-      {documents.length === 0 ? (
-        <p className="rail-empty">No documents yet. Add your notes, slides or papers to start.</p>
+      {!subjectId ? (
+        <p className="rail-empty">Make a subject first, then add its notes, slides or papers.</p>
+      ) : documents.length === 0 ? (
+        <p className="rail-empty">No documents in this subject yet. Add its notes, slides or papers.</p>
       ) : (
         <ul className="doc-list" style={{ listStyle: "none", margin: 0 }}>
           {documents.map((doc) => (
@@ -205,6 +230,7 @@ export function DocumentRail({
               onScope={onScope}
               onSummarize={onSummarize}
               onDelete={onDelete}
+              onMove={onMoveDocument}
               apiBase={apiBase}
             />
           ))}
@@ -326,6 +352,7 @@ export function IconRail({
 }) {
   const { text: statusText, dot: statusDot } = connectionState(systemStatus, connection);
   const tools = [
+    { id: "subjects", label: "Subjects", Icon: IconGrid },
     { id: "chat", label: "Chat", Icon: IconChat },
     { id: "coverage", label: "Syllabus coverage", Icon: IconCheckCircle },
     { id: "map", label: "Concept map", Icon: IconMap },

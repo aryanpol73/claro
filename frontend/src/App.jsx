@@ -3,9 +3,10 @@ import { ChatView } from "./components/ChatView";
 import { BottomNav, DocumentRail, IconRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { SourcePanel } from "./components/SourcePanel";
-import { apiFetch, signOut } from "./auth";
+import { apiFetch, setActiveSubject, signOut } from "./auth";
 import { CoverageView } from "./components/CoverageView";
 import { ConceptMapView } from "./components/ConceptMapView";
+import { SubjectDialog, SubjectsHome } from "./components/Subjects";
 import { getApiBase } from "./config";
 import { locationLabel } from "./citations";
 import { isStandalone, promptPwaInstall, subscribeInstallable } from "./registerServiceWorker";
@@ -118,6 +119,11 @@ export default function App({ user = null }) {
   const [toast, setToast] = useState(null);
   const [view, setView] = useState("chat");
   const [studySources, setStudySources] = useState(null);
+  // Subjects: null until loaded. Everything the app shows belongs to subjectId.
+  const [subjects, setSubjects] = useState(null);
+  const [subjectId, setSubjectId] = useState(null);
+  const [subjectDialog, setSubjectDialog] = useState(null);
+  const subjectKey = `claro_subject:${user?.id || "local"}`;
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -151,13 +157,13 @@ export default function App({ user = null }) {
 
   useEffect(() => subscribeInstallable((can) => setInstallable(can && !isStandalone())), []);
 
-  const showToast = useCallback((text, tone = "info") => {
-    setToast({ text, tone, id: Date.now() });
+  const showToast = useCallback((text, tone = "info", action = null) => {
+    setToast({ text, tone, action, id: Date.now() });
   }, []);
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = setTimeout(() => setToast(null), 4000);
+    const timer = setTimeout(() => setToast(null), toast.action ? 10000 : 4000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -182,6 +188,45 @@ export default function App({ user = null }) {
     }
   }, []);
 
+  const loadSubjects = useCallback(async () => {
+    const res = await apiFetch(`${API_BASE}/subjects`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Could not load your subjects (HTTP ${res.status}).`);
+    const list = data.subjects || [];
+    setSubjects(list);
+    return list;
+  }, []);
+
+  // Switch the subject everything works in. The open chat, the file scope and the
+  // sources panel belong to the old subject, so they are cleared.
+  const selectSubject = useCallback((id) => {
+    setActiveSubject(id);
+    setSubjectId(id);
+    if (id) localStorage.setItem(subjectKey, id);
+    else localStorage.removeItem(subjectKey);
+    setMessages([]);
+    setScopeId("");
+    setStudySources(null);
+    setPanel((p) => ({ ...p, open: false, messageIndex: null }));
+    setRailOpen(false);
+    setView((v) => (!id ? "subjects" : v === "subjects" ? "chat" : v));
+    setDocuments([]);
+    if (id) fetchDocuments();
+    fetchStatus();
+  }, [subjectKey, fetchDocuments, fetchStatus]);
+
+  // Pick up where the user left off: the subject they last used, else their first one.
+  const initSubjects = useCallback(async (preferId) => {
+    try {
+      const list = await loadSubjects();
+      const wanted = preferId || localStorage.getItem(subjectKey);
+      selectSubject(list.find((s) => s.id === wanted)?.id ?? list[0]?.id ?? null);
+    } catch (e) {
+      setSubjects([]);
+      showToast(e.message, "error");
+    }
+  }, [loadSubjects, selectSubject, subjectKey, showToast]);
+
   useEffect(() => {
     let alive = true;
     let retryTimer;
@@ -200,7 +245,7 @@ export default function App({ user = null }) {
         clearTimeout(slowTimer);
         setSystemStatus(status);
         setConnection("online");
-        fetchDocuments();
+        initSubjects();
       } catch (e) {
         if (!alive) return;
         console.warn("Backend not reachable yet", e);
@@ -221,7 +266,7 @@ export default function App({ user = null }) {
       clearTimeout(slowTimer);
       clearTimeout(retryTimer);
     };
-  }, [connectRun, fetchDocuments]);
+  }, [connectRun, initSubjects]);
 
   const retryConnection = useCallback(() => {
     setConnection("connecting");
@@ -251,10 +296,15 @@ export default function App({ user = null }) {
       else accepted.push(file);
     }
     if (!accepted.length) return;
+    if (!subjectId) {
+      showToast("Make a subject first, then add its documents.", "error");
+      return;
+    }
 
     setIsUploading(true);
     let added = 0;
     let duplicates = 0;
+    const elsewhere = [];
     for (const file of accepted) {
       let outcome = null;
       for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
@@ -284,6 +334,8 @@ export default function App({ user = null }) {
         showToast(`${file.name}: ${data?.detail || `upload failed (HTTP ${res.status})`}`, "error");
       } else if (data.status === "failed") {
         showToast(`${file.name}: no readable text found.`, "error");
+      } else if (data.other_subject) {
+        elsewhere.push({ id: data.document_id, name: data.filename || file.name, from: data.other_subject.name });
       } else if (data.skipped && !retried) {
         duplicates += 1;
       } else {
@@ -294,12 +346,128 @@ export default function App({ user = null }) {
     setIsUploading(false);
     await fetchDocuments();
     fetchStatus();
-    if (added || duplicates) {
-      const parts = [];
-      if (added) parts.push(`${added} document${added === 1 ? "" : "s"} added`);
-      if (duplicates) parts.push(`${duplicates} already in your library`);
-      showToast(parts.join(", ") + ".", "success");
+    loadSubjects().catch(() => {});
+    const parts = [];
+    if (added) parts.push(`${added} document${added === 1 ? "" : "s"} added`);
+    if (duplicates) parts.push(`${duplicates} already in this subject`);
+    const summary = parts.length ? `${parts.join(", ")}. ` : "";
+    if (elsewhere.length) {
+      const where = elsewhere.length === 1
+        ? `${elsewhere[0].name} is already in “${elsewhere[0].from}”.`
+        : `${elsewhere.length} files are already in other subjects.`;
+      const target = subjectId;
+      showToast(summary + where, "info", {
+        label: "Move here",
+        onClick: () => moveDocuments(elsewhere.map((e) => e.id), target),
+      });
+    } else if (summary) {
+      showToast(summary.trim(), "success");
     }
+  }
+
+  async function moveDocument(documentId, targetId) {
+    try {
+      const res = await apiFetch(`${API_BASE}/documents/${documentId}/move`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject_id: targetId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return res.ok ? null : data.detail || `Could not move the file (HTTP ${res.status}).`;
+    } catch {
+      return "Cannot reach the server.";
+    }
+  }
+
+  async function moveDocuments(ids, targetId) {
+    const problems = [];
+    for (const id of ids) {
+      const problem = await moveDocument(id, targetId);
+      if (problem) problems.push(problem);
+    }
+    await fetchDocuments();
+    fetchStatus();
+    loadSubjects().catch(() => {});
+    if (problems.length) showToast(problems[0], "error");
+    else showToast(`Moved ${ids.length === 1 ? "the file" : `${ids.length} files`} here.`, "success");
+  }
+
+  // ---------- Subjects ----------
+
+  function switchSubject(id) {
+    if (id === subjectId) {
+      setView((v) => (v === "subjects" ? "chat" : v));
+      setRailOpen(false);
+      return;
+    }
+    if (isAsking) {
+      showToast("Wait for the answer to finish before switching subjects.");
+      return;
+    }
+    selectSubject(id);
+  }
+
+  async function sendSubject(url, method, body) {
+    try {
+      const res = await apiFetch(url, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json().catch(() => ({}));
+      return res.ok ? { data } : { error: data.detail || `Something went wrong (HTTP ${res.status}).` };
+    } catch {
+      return { error: "Cannot reach the server." };
+    }
+  }
+
+  async function submitSubjectDialog(value) {
+    const { mode, subject, doc } = subjectDialog;
+    if (mode === "create") {
+      const { data, error } = await sendSubject(`${API_BASE}/subjects`, "POST", { name: value });
+      if (error) return error;
+      setSubjectDialog(null);
+      await loadSubjects().catch(() => {});
+      selectSubject(data.subject.id);
+      showToast(`Created “${data.subject.name}”. Add its documents to start.`, "success");
+      return null;
+    }
+    if (mode === "rename") {
+      const { data, error } = await sendSubject(`${API_BASE}/subjects/${subject.id}`, "PATCH", { name: value });
+      if (error) return error;
+      setSubjectDialog(null);
+      await loadSubjects().catch(() => {});
+      showToast(`Renamed to “${data.subject.name}”.`, "success");
+      return null;
+    }
+    // move
+    const problem = await moveDocument(doc.document_id, value);
+    if (problem) return problem;
+    setSubjectDialog(null);
+    if (scopeId === doc.document_id) setScopeId("");
+    await fetchDocuments();
+    fetchStatus();
+    loadSubjects().catch(() => {});
+    const target = subjects?.find((s) => s.id === value);
+    showToast(`Moved ${doc.original_filename || doc.name} to “${target?.name || "the other subject"}”.`, "success");
+    return null;
+  }
+
+  async function handleDeleteSubject(subject) {
+    const count = subject.document_count;
+    const what = count ? ` and its ${count} document${count === 1 ? "" : "s"}` : "";
+    if (!window.confirm(`Delete “${subject.name}”${what}? Their files and search index entries are removed. This can't be undone.`)) return;
+    const { data, error } = await sendSubject(`${API_BASE}/subjects/${subject.id}`, "DELETE");
+    if (error) {
+      showToast(error, "error");
+      return;
+    }
+    const list = await loadSubjects().catch(() => subjects || []);
+    if (subject.id === subjectId) {
+      selectSubject(list[0]?.id ?? null);
+      setView("subjects");
+    }
+    showToast(`Deleted “${subject.name}”${data.documents_removed ? ` and ${data.documents_removed} document${data.documents_removed === 1 ? "" : "s"}` : ""}.`);
   }
 
   async function handleDelete(doc) {
@@ -322,7 +490,7 @@ export default function App({ user = null }) {
   }
 
   async function handleReset() {
-    if (!window.confirm("Reset the workspace? This deletes every document, its file and all its vectors. This can't be undone.")) return;
+    if (!window.confirm("Reset the workspace? This deletes every subject and every document, with its file and all its vectors. This can't be undone.")) return;
     try {
       const res = await apiFetch(`${API_BASE}/documents`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
@@ -334,8 +502,7 @@ export default function App({ user = null }) {
       setScopeId("");
       setPanel((p) => ({ ...p, open: false, messageIndex: null }));
       setSettingsOpen(false);
-      await fetchDocuments();
-      fetchStatus();
+      await initSubjects();
       showToast(`Workspace reset. ${data.documents_removed ?? 0} documents removed.`);
     } catch {
       showToast("Cannot reach the server.", "error");
@@ -526,6 +693,13 @@ export default function App({ user = null }) {
         collapsed={railCollapsed}
         onToggleCollapsed={toggleRail}
         apiBase={API_BASE}
+        subjects={subjects}
+        subjectId={subjectId}
+        onSelectSubject={switchSubject}
+        onCreateSubject={() => setSubjectDialog({ mode: "create" })}
+        onRenameSubject={(subject) => setSubjectDialog({ mode: "rename", subject })}
+        onShowSubjects={() => openView("subjects")}
+        onMoveDocument={(doc) => setSubjectDialog({ mode: "move", doc })}
       />
 
       <BottomNav
@@ -540,10 +714,20 @@ export default function App({ user = null }) {
         onOpenSettings={() => { setRailOpen(false); setSettingsOpen(true); }}
       />
 
-      {view === "coverage" ? (
-        <CoverageView {...studyProps} />
+      {view === "subjects" ? (
+        <SubjectsHome
+          subjects={subjects}
+          subjectId={subjectId}
+          onOpen={switchSubject}
+          onCreate={() => setSubjectDialog({ mode: "create" })}
+          onRename={(subject) => setSubjectDialog({ mode: "rename", subject })}
+          onDelete={handleDeleteSubject}
+          onBack={() => openView("chat")}
+        />
+      ) : view === "coverage" ? (
+        <CoverageView key={subjectId} {...studyProps} />
       ) : view === "map" ? (
-        <ConceptMapView {...studyProps} scopeId={scopeId} onScope={setScopeId} />
+        <ConceptMapView key={subjectId} {...studyProps} scopeId={scopeId} onScope={setScopeId} />
       ) : (
       <ChatView
         documents={documents}
@@ -563,6 +747,7 @@ export default function App({ user = null }) {
         onTogglePanel={togglePanel}
         onOpenRail={() => setRailOpen(true)}
         onNewChat={handleNewChat}
+        subjectName={subjects?.find((s) => s.id === subjectId)?.name}
         onUpload={handleUpload}
         isUploading={isUploading}
         onExport={() => exportChat(messages)}
@@ -604,6 +789,7 @@ export default function App({ user = null }) {
           documents={documents}
           onIndexAll={handleIndexAll}
           onResetWorkspace={handleReset}
+          subjectCount={subjects?.length || 0}
           installable={installable}
           onInstall={async () => {
             await promptPwaInstall();
@@ -613,9 +799,33 @@ export default function App({ user = null }) {
         />
       )}
 
+      {subjectDialog && (
+        <SubjectDialog
+          mode={subjectDialog.mode}
+          subject={subjectDialog.subject}
+          doc={subjectDialog.doc}
+          subjects={subjects || []}
+          currentId={subjectId}
+          onSubmit={submitSubjectDialog}
+          onClose={() => setSubjectDialog(null)}
+        />
+      )}
+
       {toast && (
         <div key={toast.id} className={`toast is-${toast.tone}`} role={toast.tone === "error" ? "alert" : "status"}>
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button
+              className="toast-action"
+              onClick={() => {
+                const { onClick } = toast.action;
+                setToast(null);
+                onClick();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>
