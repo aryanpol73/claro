@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChatView } from "./components/ChatView";
 import { BottomNav, DocumentRail, IconRail } from "./components/DocumentRail";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -124,6 +124,11 @@ export default function App({ user = null }) {
   const [subjectId, setSubjectId] = useState(null);
   const [subjectDialog, setSubjectDialog] = useState(null);
   const subjectKey = `claro_subject:${user?.id || "local"}`;
+  // Saved chats of the current subject (null while loading), and the one on screen.
+  const [chats, setChats] = useState(null);
+  const [chatId, setChatId] = useState(null);
+  const chatIdRef = useRef(null);
+  const saveQueue = useRef(Promise.resolve());
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -197,11 +202,30 @@ export default function App({ user = null }) {
     return list;
   }, []);
 
+  const openChatId = useCallback((id) => {
+    chatIdRef.current = id;
+    setChatId(id);
+  }, []);
+
+  const loadChats = useCallback(async () => {
+    try {
+      const res = await apiFetch(`${API_BASE}/chats`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Could not load your chats (HTTP ${res.status}).`);
+      setChats(data.chats || []);
+    } catch (e) {
+      setChats([]);
+      setToast({ text: e.message, tone: "error", action: null, id: Date.now() });
+    }
+  }, []);
+
   // Switch the subject everything works in. The open chat, the file scope and the
   // sources panel belong to the old subject, so they are cleared.
   const selectSubject = useCallback((id) => {
     setActiveSubject(id);
     setSubjectId(id);
+    openChatId(null);
+    setChats(id ? null : []);
     if (id) localStorage.setItem(subjectKey, id);
     else localStorage.removeItem(subjectKey);
     setMessages([]);
@@ -211,9 +235,12 @@ export default function App({ user = null }) {
     setRailOpen(false);
     setView((v) => (!id ? "subjects" : v === "subjects" ? "chat" : v));
     setDocuments([]);
-    if (id) fetchDocuments();
+    if (id) {
+      fetchDocuments();
+      loadChats();
+    }
     fetchStatus();
-  }, [subjectKey, fetchDocuments, fetchStatus]);
+  }, [subjectKey, fetchDocuments, fetchStatus, loadChats, openChatId]);
 
   // Pick up where the user left off: the subject they last used, else their first one.
   const initSubjects = useCallback(async (preferId) => {
@@ -394,7 +421,7 @@ export default function App({ user = null }) {
 
   // ---------- Subjects ----------
 
-  function switchSubject(id) {
+  async function switchSubject(id) {
     if (id === subjectId) {
       setView((v) => (v === "subjects" ? "chat" : v));
       setRailOpen(false);
@@ -404,6 +431,7 @@ export default function App({ user = null }) {
       showToast("Wait for the answer to finish before switching subjects.");
       return;
     }
+    await saveQueue.current; // the last answer is saved in the subject it was asked in
     selectSubject(id);
   }
 
@@ -590,12 +618,93 @@ export default function App({ user = null }) {
 
     const nextIndex = messages.length;
     setMessages((prev) => [...prev, message]);
+    if (!message.isError) saveMessage(message);
     if (message.citations.length && window.matchMedia(WIDE).matches) {
       setPanel({ open: true, messageIndex: nextIndex, citationIndex: 1, tab: "sources" });
     }
     setIsAsking(false);
     setPendingQuestion("");
     setLiveSteps([]);
+  }
+
+  /**
+   * Save a finished question and answer. The first one starts a saved chat in the
+   * current subject; later ones are added to it. Saves run one after another, so a
+   * quick follow-up never starts a second chat.
+   */
+  function saveMessage(message) {
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        const existing = chatIdRef.current;
+        const res = await apiFetch(existing ? `${API_BASE}/chats/${existing}/messages` : `${API_BASE}/chats`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.chat) throw new Error(data.detail || `HTTP ${res.status}`);
+        const saved = data.chat;
+        if (!existing) openChatId(saved.id);
+        setChats((list) => [saved, ...(list || []).filter((c) => c.id !== saved.id)]);
+      } catch (e) {
+        showToast(`This answer could not be saved (${e.message}). It is still on screen.`, "error");
+      }
+    });
+  }
+
+  async function openChat(id) {
+    if (isAsking) {
+      showToast("Wait for the answer to finish first.");
+      return;
+    }
+    await saveQueue.current; // the last answer belongs to the chat it was asked in
+    setRailOpen(false);
+    if (id === chatIdRef.current) {
+      setView("chat");
+      return;
+    }
+    try {
+      const res = await apiFetch(`${API_BASE}/chats/${id}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.detail || "Could not open this chat.", "error");
+        if (res.status === 404) setChats((list) => (list || []).filter((c) => c.id !== id));
+        return;
+      }
+      openChatId(id);
+      setMessages(data.messages || []);
+      setScopeId("");
+      setPanel((p) => ({ ...p, open: false, messageIndex: null }));
+      setView("chat");
+    } catch {
+      showToast("Cannot reach the server.", "error");
+    }
+  }
+
+  async function renameChat(chat, title) {
+    const { data, error } = await sendSubject(`${API_BASE}/chats/${chat.id}`, "PATCH", { title });
+    if (error) {
+      showToast(error, "error");
+      return false;
+    }
+    setChats((list) => (list || []).map((c) => (c.id === chat.id ? { ...c, title: data.chat.title } : c)));
+    return true;
+  }
+
+  async function deleteChat(chat) {
+    if (!window.confirm(`Delete the chat “${chat.title}”? Its questions and answers are removed. This can't be undone.`)) return;
+    const { error } = await sendSubject(`${API_BASE}/chats/${chat.id}`, "DELETE");
+    if (error) {
+      showToast(error, "error");
+      return;
+    }
+    setChats((list) => (list || []).filter((c) => c.id !== chat.id));
+    if (chat.id === chatIdRef.current) {
+      openChatId(null);
+      setMessages([]);
+      setPanel((p) => ({ ...p, open: false, messageIndex: null }));
+    }
+    showToast("Chat deleted.");
   }
 
   function handleSummarize(doc) {
@@ -610,7 +719,13 @@ export default function App({ user = null }) {
     });
   }
 
-  function handleNewChat() {
+  async function handleNewChat() {
+    if (isAsking) {
+      showToast("Wait for the answer to finish first.");
+      return;
+    }
+    await saveQueue.current; // the last answer belongs to the chat it was asked in
+    openChatId(null);
     setView("chat");
     setMessages([]);
     setPanel((p) => ({ ...p, open: false, messageIndex: null }));
@@ -700,6 +815,11 @@ export default function App({ user = null }) {
         onRenameSubject={(subject) => setSubjectDialog({ mode: "rename", subject })}
         onShowSubjects={() => openView("subjects")}
         onMoveDocument={(doc) => setSubjectDialog({ mode: "move", doc })}
+        chats={chats}
+        chatId={chatId}
+        onOpenChat={openChat}
+        onRenameChat={renameChat}
+        onDeleteChat={deleteChat}
       />
 
       <BottomNav
@@ -748,6 +868,7 @@ export default function App({ user = null }) {
         onOpenRail={() => setRailOpen(true)}
         onNewChat={handleNewChat}
         subjectName={subjects?.find((s) => s.id === subjectId)?.name}
+        chatTitle={chats?.find((c) => c.id === chatId)?.title}
         onUpload={handleUpload}
         isUploading={isUploading}
         onExport={() => exportChat(messages)}

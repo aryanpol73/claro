@@ -1,4 +1,4 @@
-"""Thin Supabase client for the backend: the documents and subjects tables and the file bucket.
+"""Thin Supabase client for the backend: the documents, subjects and chats tables and the file bucket.
 
 The backend uses the service-role key, which bypasses row-level security, so every
 call here filters by user id itself. Row-level security stays on with no policies, so
@@ -14,6 +14,8 @@ from backend.auth import supabase_service_key, supabase_url
 
 TABLE = "documents"
 SUBJECTS = "subjects"
+CHATS = "chats"
+MESSAGES = "chat_messages"
 BUCKET = "documents"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
@@ -103,6 +105,52 @@ class SupabaseClient:
         headers = {**self.headers, "Prefer": "return=representation"}
         response = self.http.delete(f"{self.url}/rest/v1/{SUBJECTS}", params=params, headers=headers)
         return len(self._check(response).json())
+
+    # ------------------------------------------------------------ chats
+
+    def _rows(self, method: str, table: str, params: Dict[str, str], body: Any = None) -> List[Dict[str, Any]]:
+        headers = {**self.headers, "Prefer": "return=representation"}
+        response = self.http.request(method, f"{self.url}/rest/v1/{table}", params=params, json=body, headers=headers)
+        return self._check(response).json()
+
+    def select_chats(self, user_id: str, chat_id: Optional[str] = None, subject_id: Optional[str] = None,
+                     limit: int = 500) -> List[Dict[str, Any]]:
+        params = {
+            "select": "id,subject_id,title,created_at,updated_at",
+            "user_id": f"eq.{user_id}",
+            "order": "updated_at.desc",
+            "limit": str(limit),
+        }
+        if chat_id:
+            params["id"] = f"eq.{chat_id}"
+        if subject_id:
+            params["subject_id"] = f"eq.{subject_id}"
+        return self._rows("GET", CHATS, params)
+
+    def insert_chat(self, user_id: str, subject_id: str, title: str) -> Dict[str, Any]:
+        rows = self._rows("POST", CHATS, {"select": "id,subject_id,title,created_at,updated_at"},
+                          {"user_id": user_id, "subject_id": subject_id, "title": title})
+        return rows[0]
+
+    def update_chat(self, user_id: str, chat_id: str, values: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        rows = self._rows("PATCH", CHATS, {"user_id": f"eq.{user_id}", "id": f"eq.{chat_id}",
+                                           "select": "id,subject_id,title,created_at,updated_at"}, values)
+        return rows[0] if rows else None
+
+    def delete_chats(self, user_id: str, chat_id: Optional[str] = None, subject_id: Optional[str] = None) -> int:
+        params = {"user_id": f"eq.{user_id}"}
+        if chat_id:
+            params["id"] = f"eq.{chat_id}"
+        if subject_id:
+            params["subject_id"] = f"eq.{subject_id}"
+        return len(self._rows("DELETE", CHATS, params))
+
+    def select_messages(self, user_id: str, chat_id: str) -> List[Dict[str, Any]]:
+        params = {"select": "id,message,created_at", "user_id": f"eq.{user_id}", "chat_id": f"eq.{chat_id}", "order": "id.asc"}
+        return self._rows("GET", MESSAGES, params)
+
+    def insert_message(self, user_id: str, chat_id: str, message: Dict[str, Any]) -> None:
+        self._rows("POST", MESSAGES, {"select": "id"}, {"user_id": user_id, "chat_id": chat_id, "message": message})
 
     # ------------------------------------------------------------ file bucket
 

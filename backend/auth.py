@@ -70,8 +70,12 @@ def set_current_subject(subject_id: Optional[str]):
     return _current_subject.set(subject_id)
 
 
-def is_subject_id(value: str) -> bool:
+def is_uuid(value: str) -> bool:
+    """Subject and chat ids are lowercase UUIDs."""
     return bool(_SUBJECT_ID.match(value or ""))
+
+
+is_subject_id = is_uuid
 
 
 def pinecone_namespace() -> str:

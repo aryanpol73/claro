@@ -21,7 +21,16 @@ from backend.config import (
     update_api_keys,
 )
 from backend.agent import run_agent, stream_agent
-from backend.auth import auth_enabled, current_subject_id, current_user_id, has_user, is_subject_id, require_user
+from backend.auth import (
+    auth_enabled,
+    current_subject_id,
+    current_user_id,
+    has_user,
+    is_subject_id,
+    is_uuid,
+    require_user,
+)
+from backend import chat_store
 from backend import file_store
 from backend.document_metadata import generate_document_id
 from backend.document_loader import load_document
@@ -619,6 +628,7 @@ async def reset_workspace() -> dict:
             raise HTTPException(status_code=500, detail="Could not clear the vector index. Nothing else was deleted.")
 
     removed = await run_in_threadpool(clear_all_documents)
+    removed["chats_removed"] = await run_in_threadpool(chat_store.delete_all_chats)
     removed["subjects_removed"] = await run_in_threadpool(delete_all_subject_records)
     user = current_user_id()
     with _PAGE_CACHE_LOCK:
@@ -696,10 +706,16 @@ SUBJECTS_NOT_SET_UP = (
 )
 
 
-def _subjects_unavailable(error: Exception) -> HTTPException:
-    """A Supabase error on the subjects table almost always means the new schema was not run."""
-    print(f"SUBJECTS ERROR: {error}")
-    return HTTPException(status_code=503, detail=SUBJECTS_NOT_SET_UP)
+CHATS_NOT_SET_UP = (
+    "Saved chats are not set up in the database yet. Run supabase/schema.sql again in "
+    "Supabase (SQL Editor), then reload Claro."
+)
+
+
+def _subjects_unavailable(error: Exception, detail: str = SUBJECTS_NOT_SET_UP) -> HTTPException:
+    """A Supabase error on a new table almost always means the new schema was not run."""
+    print(f"DATABASE ERROR: {error}")
+    return HTTPException(status_code=503, detail=detail)
 
 
 def _subject_or_404(subject_id: str) -> Dict[str, Any]:
@@ -753,8 +769,14 @@ async def remove_subject(subject_id: str) -> dict:
         except HTTPException as e:
             if e.status_code != 404:
                 raise
+    chats_removed = await run_in_threadpool(chat_store.delete_subject_chats, subject_id)
     await run_in_threadpool(delete_subject_record, subject_id)
-    return {"message": "Subject deleted", "subject_id": subject_id, "documents_removed": removed}
+    return {
+        "message": "Subject deleted",
+        "subject_id": subject_id,
+        "documents_removed": removed,
+        "chats_removed": chats_removed,
+    }
 
 
 @router.post("/documents/{document_id}/move")
@@ -765,3 +787,122 @@ def move_document(document_id: str, body: MoveInput) -> dict:
         raise HTTPException(status_code=404, detail="Document not found.")
     set_document_subject(document_id, subject["id"])
     return {"document": get_document_meta(document_id), "subject": {"id": subject["id"], "name": subject["name"]}}
+
+
+# ---------------------------------------------------------------- saved chats
+
+MAX_MESSAGE_BYTES = 512 * 1024
+
+
+def _check_saved_message(value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if value is None:
+        return value
+    question = value.get("question")
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("A saved message needs its question.")
+    if not isinstance(value.get("answer", ""), str):
+        raise ValueError("The answer must be text.")
+    if len(json.dumps(value, default=str)) > MAX_MESSAGE_BYTES:
+        raise ValueError("This answer is too large to save.")
+    return value
+
+
+class ChatMessageInput(BaseModel):
+    """One question and its answer, as the browser shows it (citations, steps and all)."""
+    message: Dict[str, Any]
+
+    @field_validator("message")
+    @classmethod
+    def check_message(cls, value):
+        return _check_saved_message(value)
+
+
+class NewChatInput(BaseModel):
+    title: str = Field(default="", max_length=2000)
+    message: Optional[Dict[str, Any]] = None
+
+    @field_validator("message")
+    @classmethod
+    def check_message(cls, value):
+        return _check_saved_message(value)
+
+
+class ChatTitleInput(BaseModel):
+    title: str = Field(min_length=1, max_length=2000)
+
+
+def _chat_or_404(chat_id: str) -> Dict[str, Any]:
+    chat = chat_store.get_chat(chat_id) if is_uuid(chat_id) else None
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return chat
+
+
+def _current_subject_or_400() -> str:
+    subject_id = current_subject_id()
+    if not subject_id or not get_subject(subject_id):
+        raise HTTPException(status_code=400, detail="Pick a subject first.")
+    return subject_id
+
+
+@router.get("/chats")
+def get_chats() -> dict:
+    """The current subject's saved chats, most recently used first."""
+    try:
+        return {"chats": chat_store.list_chats(_current_subject_or_400())}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)
+
+
+@router.post("/chats", status_code=201)
+def post_chat(body: NewChatInput) -> dict:
+    """Start a saved chat in the current subject, usually with its first question and answer."""
+    try:
+        subject_id = _current_subject_or_400()
+        title = body.title or (body.message or {}).get("question", "")
+        chat = chat_store.create_chat(subject_id, title)
+        if body.message is not None:
+            chat = chat_store.add_message(chat["id"], body.message) or chat
+        return {"chat": chat}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)
+
+
+@router.get("/chats/{chat_id}")
+def get_chat(chat_id: str) -> dict:
+    """A saved chat with every question and answer, in order."""
+    try:
+        chat = _chat_or_404(chat_id)
+        return {"chat": chat, "messages": chat_store.get_messages(chat_id)}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)
+
+
+@router.post("/chats/{chat_id}/messages", status_code=201)
+def post_chat_message(chat_id: str, body: ChatMessageInput) -> dict:
+    try:
+        _chat_or_404(chat_id)
+        return {"chat": chat_store.add_message(chat_id, body.message)}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)
+
+
+@router.patch("/chats/{chat_id}")
+def patch_chat(chat_id: str, body: ChatTitleInput) -> dict:
+    if not body.title.strip():
+        raise HTTPException(status_code=400, detail="Give the chat a name.")
+    try:
+        _chat_or_404(chat_id)
+        return {"chat": chat_store.rename_chat(chat_id, body.title)}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)
+
+
+@router.delete("/chats/{chat_id}")
+def remove_chat(chat_id: str) -> dict:
+    try:
+        _chat_or_404(chat_id)
+        chat_store.delete_chat(chat_id)
+        return {"message": "Chat deleted", "chat_id": chat_id}
+    except SupabaseError as e:
+        raise _subjects_unavailable(e, CHATS_NOT_SET_UP)

@@ -7,6 +7,7 @@ import {
   IconCheckCircle,
   IconFile,
   IconGrid,
+  IconHistory,
   IconMap,
   IconMore,
   IconPlus,
@@ -16,6 +17,7 @@ import {
 } from "./Icons";
 import { openFile } from "../auth";
 import { SubjectSwitcher } from "./Subjects";
+import { ChatList } from "./ChatList";
 
 const ACCEPT = ".pdf,.docx,.pptx,.txt,.md";
 
@@ -134,6 +136,11 @@ export function DocumentRail({
   onRenameSubject,
   onShowSubjects,
   onMoveDocument,
+  chats,
+  chatId,
+  onOpenChat,
+  onRenameChat,
+  onDeleteChat,
 }) {
   const fileInput = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -196,6 +203,17 @@ export function DocumentRail({
         </button>
       </nav>
 
+      {/* Chats and documents scroll together; the account and status stay put. */}
+      <div className="rail-scroll">
+      {subjectId && (
+        <>
+          <div className="rail-section-head">
+            <span>Chats{chats?.length ? ` · ${chats.length}` : ""}</span>
+          </div>
+          <ChatList chats={chats} chatId={chatId} onOpen={onOpenChat} onRename={onRenameChat} onDelete={onDeleteChat} />
+        </>
+      )}
+
       <div className="rail-section-head">
         <span>Documents · {documents.length}</span>
         <button className="icon-btn" aria-label="Add documents" disabled={!subjectId} onClick={() => fileInput.current?.click()}>
@@ -249,9 +267,10 @@ export function DocumentRail({
           </div>
         )
       )}
+      </div>
 
       {user && (
-        <div className="rail-account" style={{ marginTop: documents.length === 0 ? "auto" : 0 }}>
+        <div className="rail-account">
           {user.avatar ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" /> : <span className="rail-avatar">{(user.name || "?").slice(0, 1).toUpperCase()}</span>}
           <span className="rail-account-text">
             <strong title={user.name}>{user.name}</strong>
@@ -261,7 +280,7 @@ export function DocumentRail({
         </div>
       )}
 
-      <div className="rail-footer" style={{ marginTop: documents.length === 0 && !user ? "auto" : 0 }}>
+      <div className="rail-footer">
         <span
           className="status"
           role="status"
@@ -377,6 +396,9 @@ export function IconRail({
           <Icon size={19} />
         </button>
       ))}
+      <button className="rail-icon" aria-label="Saved chats" data-tip="Saved chats" aria-haspopup="dialog" onClick={onOpenRail}>
+        <IconHistory size={19} />
+      </button>
       <button
         className="rail-icon"
         aria-label={`Documents, ${documents.length}`}

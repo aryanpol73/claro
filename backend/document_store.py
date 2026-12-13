@@ -25,12 +25,14 @@ def _clean_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 _lock = threading.Lock()
 
-# Local mode keeps the subjects list next to the documents registry (see subject_store).
+# Local mode keeps subjects and saved chats next to the documents registry
+# (see subject_store and chat_store).
 SUBJECTS_FILENAME = "subjects.json"
+CHATS_FILENAME = "chats.json"
 
 
 def _is_registry_file(entry: Path) -> bool:
-    return entry.name in (METADATA_FILE.name, SUBJECTS_FILENAME)
+    return entry.name in (METADATA_FILE.name, SUBJECTS_FILENAME, CHATS_FILENAME)
 
 
 def _read_metadata_unlocked() -> Dict[str, Dict[str, Any]]:
